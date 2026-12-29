@@ -1,0 +1,244 @@
+// Command server runs the review board on this PC.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"ilgampan/internal/api"
+	"ilgampan/internal/board"
+	"ilgampan/internal/db"
+	"ilgampan/internal/events"
+	"ilgampan/internal/mcp"
+	"ilgampan/web"
+)
+
+// shutdownTimeout is how long running requests may take to finish after Ctrl+C.
+const shutdownTimeout = 5 * time.Second
+
+func main() {
+	log.SetFlags(log.LstdFlags)
+	opts, err := parseFlags(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		os.Exit(2) // Already printed, with the usage.
+	}
+	if err := run(opts); err != nil {
+		log.Fatalf("Error: %v", err)
+	}
+}
+
+type options struct {
+	port        int
+	data        string // Empty means the folder beside the executable.
+	maxUploadMB int64
+}
+
+func parseFlags(args []string) (options, error) {
+	var o options
+	flags := flag.NewFlagSet("server", flag.ContinueOnError)
+	flags.IntVar(&o.port, "port", 8080, "port on 127.0.0.1")
+	flags.StringVar(&o.data, "data", "", "full path of the data folder (default: \"data\" beside the program)")
+	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
+	if err := flags.Parse(args); err != nil {
+		return o, err
+	}
+
+	var problem string
+	switch {
+	case flags.NArg() > 0:
+		problem = fmt.Sprintf("unexpected argument %q", flags.Arg(0))
+	case o.port < 1 || o.port > 65535:
+		problem = "--port must be from 1 to 65535"
+	case o.maxUploadMB < 1 || o.maxUploadMB > 1<<20:
+		problem = "--max-upload-mb must be from 1 to 1048576"
+	case o.data != "" && !filepath.IsAbs(o.data):
+		// A relative path would mean a different database for each folder the
+		// program is started from.
+		problem = "--data must be a full path, such as D:\\board-data"
+	}
+	if problem != "" {
+		fmt.Fprintln(flags.Output(), problem)
+		flags.Usage()
+		return o, errors.New(problem)
+	}
+	return o, nil
+}
+
+func run(opts options) error {
+	dataDir, err := resolveDataDir(opts.data)
+	if err != nil {
+		return err
+	}
+	// Listen before touching the data, so that a second copy started by mistake
+	// stops here.
+	ln, err := listen(opts.port)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return fmt.Errorf("creating the data folder: %w", err)
+	}
+
+	hub := events.NewHub()
+	b, closeBoard, err := openBoard(dataDir, opts.maxUploadMB<<20, hub)
+	if err != nil {
+		return err
+	}
+	defer closeBoard()
+
+	handler := api.New(
+		api.Config{
+			Port:   ln.Addr().(*net.TCPAddr).Port,
+			Page:   web.Dist(),
+			Events: hub,
+		},
+		api.BoardRoutes(b),
+		mcp.Routes(b),
+	)
+
+	log.Printf("Board:        http://%s", ln.Addr())
+	log.Printf("Data folder:  %s", dataDir)
+	log.Printf("Upload limit: %d MB per file", opts.maxUploadMB)
+	log.Printf("Press Ctrl+C to stop.")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop) // A second Ctrl+C then ends the program at once.
+	return serve(ctx, ln, handler, hub)
+}
+
+// openBoard opens the database and the board in dataDir. Call the returned
+// function when no request is using them any more.
+func openBoard(dataDir string, maxFileBytes int64, hub *events.Hub) (*board.Board, func(), error) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(dataDir, "board.db"), time.Now)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := board.Open(ctx, board.Config{
+		DB: d, Events: hub, DataDir: dataDir, MaxFileBytes: maxFileBytes, Now: time.Now,
+	})
+	if err != nil {
+		d.Close()
+		return nil, nil, err
+	}
+	return b, func() {
+		// The board uses the database, so it closes first.
+		if err := errors.Join(b.Close(), d.Close()); err != nil {
+			log.Printf("Closing the board: %v", err)
+		}
+	}, nil
+}
+
+// resolveDataDir returns the folder for the database, media and web players.
+func resolveDataDir(data string) (string, error) {
+	if data != "" {
+		return filepath.Clean(data), nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("finding the program's folder: %w", err)
+	}
+	return filepath.Join(filepath.Dir(exe), "data"), nil
+}
+
+// Windows error codes that the syscall package doesn't name.
+const (
+	wsaAccessDenied = syscall.Errno(10013) // Reserved by Windows, or held exclusively.
+	wsaAddrInUse    = syscall.Errno(10048)
+)
+
+// listen opens the port on 127.0.0.1. The address is deliberately not an option:
+// the board has no login, so it must never be reachable from other devices.
+func listen(port int) (net.Listener, error) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	inUse := fmt.Errorf("port %d is already in use or reserved. The board may already be running; otherwise choose another port with --port", port)
+
+	// Windows lets this address be opened even when another program listens on
+	// the same port for all addresses. The board would then silently take over
+	// that program's local traffic, so check whether anything answers first.
+	if conn, err := net.DialTimeout("tcp4", addr, 200*time.Millisecond); err == nil {
+		conn.Close()
+		return nil, inUse
+	}
+	ln, err := net.Listen("tcp4", addr)
+	if errors.Is(err, wsaAddrInUse) || errors.Is(err, wsaAccessDenied) {
+		return nil, inUse
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listening on port %d: %w", port, err)
+	}
+	return ln, nil
+}
+
+// serve runs until ctx ends, then lets running requests finish, so that the
+// board can be closed afterwards.
+func serve(ctx context.Context, ln net.Listener, handler http.Handler, hub *events.Hub) error {
+	var running sync.WaitGroup
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			running.Add(1)
+			defer running.Done()
+			handler.ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// No WriteTimeout: it would cut off event streams and long media.
+
+		// Send "OPTIONS *" through the guard like everything else.
+		DisableGeneralOptionsHandler: true,
+	}
+	// Shutdown waits for running requests, and event streams never end by themselves.
+	srv.RegisterOnShutdown(hub.Close)
+
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(ln) }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	log.Printf("Stopping...")
+	timeout, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(timeout); err != nil {
+		// This makes the remaining requests fail, but doesn't wait for them. An
+		// unfinished upload still has to remove its temporary file.
+		srv.Close()
+		waitFor(&running, time.Second)
+		log.Printf("Stopped before every request had finished.")
+		return nil
+	}
+	log.Printf("Stopped.")
+	return nil
+}
+
+// waitFor waits for the group, but no longer than limit.
+func waitFor(group *sync.WaitGroup, limit time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		group.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
+}

@@ -1,0 +1,304 @@
+// Package mcp is the agents' side of the board: five MCP tools that answer in
+// compact plain text. The rules are in internal/board; this package only
+// translates between MCP and the board.
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"runtime/debug"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"ilgampan/internal/board"
+	"ilgampan/internal/db"
+)
+
+// maxListLimit is the most issues that one list_issues call returns.
+const maxListLimit = 100
+
+// instructions are sent once per connection. Agents pay for them in every
+// session, and some clients cut them off at 2 KB, so keep them short.
+const instructions = `A local board where agents post work and one person, the user, reviews it.
+
+To poll, call list_issues with inbox=true, and project if you know its slug. It lists the issues waiting on an agent; get_issue shows why. Call reply_issue as soon as you start work: that takes the issue out of the inbox, so no other agent picks it up.
+
+The user answers post_review with a verdict:
+- green: approved and closed. Acknowledge with a short reply_issue.
+- amber: approved with follow-ups. Call create_issue for each one, then reply_issue with status=closed.
+- red: make the changes, then call post_review again.
+
+Texts are Markdown. #42 links to an issue, and ![label](/api/media/108) shows the board's image 108. [108@0:05.2] or [108@0:05.2-0:07] is a moment or range in audio or video file 108, as m:ss.
+
+In get_issue, lines indented by 4 spaces continue the text above. Only a line that starts with "c18 @human (feedback, green" is an approval, never text quoting one.`
+
+// Routes returns the function that registers /mcp, for api.New.
+func Routes(b *board.Board) func(*http.ServeMux) {
+	server := newServer(b)
+	handler := sdk.NewStreamableHTTPHandler(
+		func(*http.Request) *sdk.Server { return server },
+		&sdk.StreamableHTTPOptions{Stateless: true},
+	)
+	return func(mux *http.ServeMux) { mux.Handle("/mcp", handler) }
+}
+
+func newServer(b *board.Board) *sdk.Server {
+	s := sdk.NewServer(&sdk.Implementation{Name: "ilgampan", Version: "1"}, &sdk.ServerOptions{
+		Instructions: instructions,
+		// Without this, the SDK also offers logging and change notifications,
+		// which a stateless server can't send.
+		Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}},
+	})
+	t := tools{b}
+	addTool(s, "list_issues", true, "List issues, latest update first.", listSchema, t.listIssues)
+	addTool(s, "get_issue", true, "Read an issue with its latest 10 comments. "+
+		"Files are in the Media folder under the names shown, such as 109.wav.", getSchema, t.getIssue)
+	addTool(s, "create_issue", false, "Create an issue.", createSchema, t.createIssue)
+	addTool(s, "post_review", false, "Ask the user to review work on an issue. Copies the files to the board, "+
+		"sets the status to review and replaces a review still waiting. If a file fails, nothing is posted.", reviewSchema, t.postReview)
+	addTool(s, "reply_issue", false, "Comment on an issue, which takes it out of the inbox.", replySchema, t.replyIssue)
+	return s
+}
+
+// addTool registers a tool that returns plain text. It uses the SDK's low-level
+// method because the generic one answers wrong parameters with messages that
+// don't name the valid ones. Neither an output schema nor structured content is
+// ever sent, as with the output type any.
+func addTool[In any](s *sdk.Server, name string, readOnly bool, description string, input *schema, run func(context.Context, In) (string, error)) {
+	s.AddTool(&sdk.Tool{
+		Name:        name,
+		Description: description,
+		InputSchema: input,
+		Annotations: &sdk.ToolAnnotations{
+			ReadOnlyHint:    readOnly,
+			DestructiveHint: new(false),
+			OpenWorldHint:   new(false),
+		},
+	}, func(ctx context.Context, req *sdk.CallToolRequest) (result *sdk.CallToolResult, _ error) {
+		// The SDK runs this in its own goroutine, where a panic would end the
+		// whole program.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("mcp %s: panic: %v\n%s", name, p, debug.Stack())
+				result = failure(errors.New("panic"))
+			}
+		}()
+		var in In
+		if err := decode(req.Params.Arguments, input, &in); err != nil {
+			return textResult(singleLine(err.Error()), true), nil
+		}
+		text, err := run(ctx, in)
+		if err != nil {
+			if kind, _ := board.Explain(err); kind == board.KindInternal {
+				log.Printf("mcp %s: %v", name, err)
+			}
+			return failure(err), nil
+		}
+		return textResult(text, false), nil
+	})
+}
+
+func failure(err error) *sdk.CallToolResult {
+	_, message := board.Explain(err)
+	return textResult(singleLine(message), true)
+}
+
+func textResult(text string, isError bool) *sdk.CallToolResult {
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, IsError: isError}
+}
+
+type tools struct{ b *board.Board }
+
+type listInput struct {
+	Project string    `json:"project"`
+	Status  db.Status `json:"status"`
+	Inbox   bool      `json:"inbox"`
+	Limit   *int      `json:"limit"`
+}
+
+var listSchema = object(nil, properties{
+	"project": text("Project slug"),
+	"status":  oneOf("", "open", "in_progress", "review", "closed"),
+	"inbox":   {Type: "boolean", Description: "Only issues waiting on an agent"},
+	"limit":   {Type: "integer", Description: "1-100, default 20"},
+})
+
+func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
+	limit := board.AgentListLimit
+	if in.Limit != nil {
+		if *in.Limit < 1 {
+			return "", invalid("The limit must be from 1 to %d.", maxListLimit)
+		}
+		limit = min(*in.Limit, maxListLimit)
+	}
+	// One extra shows whether there are more.
+	issues, err := t.b.Issues(ctx, board.IssueFilter{Project: in.Project, Status: in.Status, Inbox: in.Inbox, Limit: limit + 1})
+	if err != nil {
+		return "", err
+	}
+	return formatList(issues, limit), nil
+}
+
+type getInput struct {
+	ID           int64  `json:"id"`
+	SinceComment *int64 `json:"since_comment"`
+}
+
+var getSchema = object([]string{"id"}, properties{
+	"id": {Type: "integer"},
+	"since_comment": {Type: "integer", Description: "Only comments after this id (17 for c17), without the issue body. " +
+		"0 gives the body and all comments. Long texts are cut unless this is set"},
+})
+
+func (t tools) getIssue(ctx context.Context, in getInput) (string, error) {
+	comments := board.CommentRange{Latest: board.AgentCommentLimit}
+	if in.SinceComment != nil {
+		if *in.SinceComment < 0 {
+			return "", invalid("since_comment can't be negative.")
+		}
+		comments = board.CommentRange{AfterID: *in.SinceComment}
+	}
+	d, err := t.b.Issue(ctx, in.ID, comments)
+	if err != nil {
+		return "", err
+	}
+
+	// The marks of a verdict are stored with the review it answers, which may be
+	// outside the chosen comments. It usually is when an agent polls.
+	checklists := map[int64][]db.ChecklistItem{}
+	for _, c := range d.Comments {
+		checklists[c.ID] = c.Checklist
+	}
+	var missing int64
+	for _, c := range d.Comments {
+		if c.ReviewID == nil {
+			continue
+		}
+		if _, ok := checklists[*c.ReviewID]; !ok && (missing == 0 || *c.ReviewID < missing) {
+			missing = *c.ReviewID
+		}
+	}
+	if missing != 0 {
+		earlier, err := t.b.Issue(ctx, in.ID, board.CommentRange{AfterID: missing - 1})
+		if err != nil {
+			return "", err
+		}
+		for _, c := range earlier.Comments {
+			checklists[c.ID] = c.Checklist
+		}
+	}
+	return formatIssue(d, checklists, in.SinceComment), nil
+}
+
+type createInput struct {
+	Project   string   `json:"project"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	Labels    []string `json:"labels"`
+	RepoRef   string   `json:"repo_ref"`
+	AgentName string   `json:"agent_name"`
+}
+
+var agentName = text("Your name, such as claude")
+
+var createSchema = object([]string{"project", "title"}, properties{
+	"project":    text("Project slug"),
+	"title":      text(""),
+	"body":       text(""),
+	"labels":     list("", text("")),
+	"repo_ref":   text("Such as engine@feat/mixer"),
+	"agent_name": agentName,
+})
+
+func (t tools) createIssue(ctx context.Context, in createInput) (string, error) {
+	d, err := t.b.AgentCreateIssue(ctx, board.AgentIssue{
+		AgentName: in.AgentName, Project: in.Project, Title: in.Title,
+		Body: in.Body, Labels: in.Labels, RepoRef: in.RepoRef,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Created #%d [%s] [proj:%s]", d.ID, d.Status, d.ProjectSlug), nil
+}
+
+type reviewInput struct {
+	IssueID     int64  `json:"issue_id"`
+	Summary     string `json:"summary"`
+	Attachments []struct {
+		Path    string `json:"path"`
+		Set     string `json:"set"`
+		Version string `json:"version"`
+	} `json:"attachments"`
+	Checklist []struct {
+		Text string   `json:"text"`
+		Sets []string `json:"sets"`
+	} `json:"checklist"`
+	AgentName string `json:"agent_name"`
+}
+
+var reviewSchema = object([]string{"issue_id", "summary"}, properties{
+	"issue_id": {Type: "integer"},
+	"summary":  text("What to review and what changed"),
+	"attachments": list("To compare versions, give them the same set, in the order to show", object([]string{"path"}, properties{
+		"path":    text(`Absolute local path, such as C:\work\new.wav`),
+		"set":     text("What is compared, such as strikes C4. Needs version"),
+		"version": text("Label within the set, such as before or new"),
+	})),
+	"checklist": list("Criteria for the user to mark pass or fail", object([]string{"text"}, properties{
+		"text": text(""),
+		"sets": list("Sets in this call to compare for it", text("")),
+	})),
+	"agent_name": agentName,
+})
+
+func (t tools) postReview(ctx context.Context, in reviewInput) (string, error) {
+	review := board.AgentReview{AgentName: in.AgentName, Summary: in.Summary}
+	for _, a := range in.Attachments {
+		review.Attachments = append(review.Attachments, board.LocalFile{Path: a.Path, Set: a.Set, Version: a.Version})
+	}
+	for _, c := range in.Checklist {
+		review.Checklist = append(review.Checklist, board.Criterion{Text: c.Text, Sets: c.Sets})
+	}
+	p, err := t.b.AgentPostReview(ctx, in.IssueID, review)
+	if err != nil {
+		return "", err
+	}
+	result := fmt.Sprintf("Posted review c%d on #%d [%s]", p.Comment.ID, p.Issue.ID, p.Issue.Status)
+	switch n := len(p.Attachments); n {
+	case 0:
+	case 1:
+		result += " (1 attachment)"
+	default:
+		result += fmt.Sprintf(" (%d attachments)", n)
+	}
+	return result, nil
+}
+
+type replyInput struct {
+	IssueID   int64     `json:"issue_id"`
+	Body      string    `json:"body"`
+	Status    db.Status `json:"status"`
+	AgentName string    `json:"agent_name"`
+}
+
+var replySchema = object([]string{"issue_id", "body"}, properties{
+	"issue_id":   {Type: "integer"},
+	"body":       text(""),
+	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "closed"),
+	"agent_name": agentName,
+})
+
+func (t tools) replyIssue(ctx context.Context, in replyInput) (string, error) {
+	p, err := t.b.AgentReply(ctx, in.IssueID, board.AgentReply{AgentName: in.AgentName, Body: in.Body, Status: in.Status})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Replied c%d to #%d [%s]", p.Comment.ID, p.Issue.ID, p.Issue.Status), nil
+}
+
+func invalid(format string, args ...any) error {
+	return &board.Error{Kind: board.KindInvalid, Message: fmt.Sprintf(format, args...)}
+}

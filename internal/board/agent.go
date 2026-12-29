@@ -1,0 +1,273 @@
+package board
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"ilgampan/internal/db"
+)
+
+// AgentIssue holds the values for [Board.AgentCreateIssue].
+type AgentIssue struct {
+	AgentName string // Optional, such as "claude"
+	Project   string // A slug
+	Title     string
+	Body      string
+	Labels    []string
+	RepoRef   string
+}
+
+// AgentCreateIssue adds an issue written by an agent. If the project doesn't
+// exist, the error lists the valid slugs.
+func (b *Board) AgentCreateIssue(ctx context.Context, n AgentIssue) (IssueDetail, error) {
+	return b.createIssue(ctx, db.NewIssue{
+		Author: db.AuthorAgent, AgentName: n.AgentName,
+		Title: n.Title, Body: n.Body, Labels: n.Labels, RepoRef: n.RepoRef,
+	}, func(r *db.Reader) (db.Project, error) {
+		return projectBySlug(ctx, r, n.Project)
+	})
+}
+
+// Posted is what an agent wrote, and the issue as it is afterwards.
+type Posted struct {
+	Issue       db.IssueSummary
+	Comment     db.Comment
+	Attachments []Attachment // In the order given
+}
+
+// AgentReview holds the values for [Board.AgentPostReview]. The summary may be
+// empty if there are attachments.
+type AgentReview struct {
+	AgentName   string
+	Summary     string
+	Attachments []LocalFile
+	Checklist   []Criterion
+}
+
+// LocalFile is a file on this PC to copy into the board.
+type LocalFile struct {
+	Path    string // Absolute, on a local drive
+	Set     string // Set and Version go together, or are both empty
+	Version string
+}
+
+// Criterion is one checklist item, with the sets to compare for it. Each set
+// must be in the same review.
+type Criterion struct {
+	Text string
+	Sets []string
+}
+
+// AgentPostReview asks the user to review something and sets the status to
+// review, whatever it was. A review that is still waiting is replaced. If any
+// file can't be copied, nothing is posted.
+func (b *Board) AgentPostReview(ctx context.Context, issueID int64, n AgentReview) (Posted, error) {
+	files, checklist, err := checkReview(&n)
+	if err != nil {
+		return Posted{}, err
+	}
+	if _, err := getIssue(ctx, b.db.Reader, issueID); err != nil {
+		return Posted{}, err
+	}
+	defer func() {
+		for _, f := range files {
+			if f.temp != "" {
+				b.discard(f.temp)
+			}
+		}
+	}()
+	if err := b.copyLocalFiles(ctx, n.Attachments, files); err != nil {
+		return Posted{}, err
+	}
+
+	var p Posted
+	err = b.updateWithFiles(ctx, func(t *filingTx) (err error) {
+		p = Posted{Attachments: []Attachment{}}
+		if _, err := getIssue(ctx, t.Reader, issueID); err != nil {
+			return err
+		}
+		p.Comment, err = t.AddComment(ctx, db.NewComment{
+			IssueID: issueID, Author: db.AuthorAgent, AgentName: n.AgentName,
+			Kind: db.KindReviewRequest, Body: n.Summary, Checklist: checklist,
+		})
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			a, err := t.store(ctx, f, issueID, &p.Comment.ID, false)
+			if err != nil {
+				return err
+			}
+			p.Attachments = append(p.Attachments, a)
+		}
+		issue, err := t.UpdateIssue(ctx, issueID, db.IssueUpdate{Status: new(db.StatusReview)})
+		p.Issue = issue.IssueSummary
+		return err
+	})
+	if err != nil {
+		return Posted{}, err
+	}
+	b.commentCreated(p.Issue, db.KindReviewRequest)
+	b.issueChanged(p.Issue)
+	return p, nil
+}
+
+// checkReview checks everything about a review that doesn't need the disk.
+func checkReview(n *AgentReview) ([]stagedFile, []db.NewChecklistItem, error) {
+	c := checker{}
+	c.line(&n.AgentName, "agent name", maxAgentName)
+	c.prose(&n.Summary, "summary", maxBody)
+	c.count(len(n.Attachments), "attachments", maxAttachments)
+	c.count(len(n.Checklist), "checklist items", maxChecklist)
+	if n.Summary == "" && len(n.Attachments) == 0 {
+		c.fail("Write a summary or attach a file.")
+	}
+
+	type key struct{ set, version string }
+	versions := map[key]bool{}
+	sets := map[string]bool{}
+	files := make([]stagedFile, len(n.Attachments))
+	for i, a := range n.Attachments {
+		f := &files[i]
+		f.filename, f.ext = c.filename(a.Path)
+		f.set, f.version = a.Set, a.Version
+		c.version(&f.set, &f.version)
+		if f.set == "" {
+			continue
+		}
+		if versions[key{f.set, f.version}] {
+			c.fail(`Two attachments have the set "%s" and the version "%s".`, f.set, f.version)
+		}
+		versions[key{f.set, f.version}] = true
+		sets[f.set] = true
+	}
+
+	checklist := make([]db.NewChecklistItem, len(n.Checklist))
+	for i, item := range n.Checklist {
+		c.required(&item.Text, "text of a checklist item", maxCriterion)
+		names := []string{}
+		for _, set := range item.Sets {
+			c.line(&set, "set", maxName)
+			if !sets[set] {
+				c.fail(`Checklist item %d names the set "%s", but no attachment in this review has it.`, i+1, set)
+			}
+			if !slices.Contains(names, set) {
+				names = append(names, set)
+			}
+		}
+		checklist[i] = db.NewChecklistItem{Text: item.Text, Sets: names}
+	}
+	return files, checklist, c.err
+}
+
+// copyLocalFiles opens and checks every file before it copies the first one. It
+// fills in the temporary names and sizes in staged; after an error, the caller
+// discards those that are set.
+func (b *Board) copyLocalFiles(ctx context.Context, files []LocalFile, staged []stagedFile) error {
+	sources := make([]*source, 0, len(files))
+	defer func() {
+		for _, s := range sources {
+			s.Close()
+		}
+	}()
+	for _, f := range files {
+		s, err := b.openSource(f.Path)
+		if err != nil {
+			return err
+		}
+		sources = append(sources, s)
+	}
+	if b.afterCheck != nil {
+		b.afterCheck()
+	}
+	for i, s := range sources {
+		temp, size, err := b.stage(ctx, s)
+		if _, ok := errors.AsType[readError](err); ok {
+			return problem(KindInvalid, err, `Can't read all of "%s". Another program may be using it.`, s.path)
+		}
+		if err != nil {
+			return err
+		}
+		staged[i].temp, staged[i].size = temp, size
+		if err := s.unchanged(size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AgentReply holds the values for [Board.AgentReply].
+type AgentReply struct {
+	AgentName string
+	Body      string
+	Status    db.Status // Optional
+}
+
+// AgentReply adds a note by an agent, which takes the issue out of the inbox.
+//
+// The status may be open or in_progress, or closed if the user's verdict on the
+// latest review was amber. While a review is waiting for the user, any status is
+// a conflict. A closed issue stays closed whatever status is given, so check
+// Issue.Status in the result.
+func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Posted, error) {
+	c := checker{}
+	c.line(&n.AgentName, "agent name", maxAgentName)
+	c.prose(&n.Body, "reply", maxBody)
+	if n.Body == "" {
+		c.fail("The reply can't be empty.")
+	}
+	if n.Status != "" {
+		c.status(n.Status)
+	}
+	if n.Status == db.StatusReview {
+		c.fail("A reply can't set the status to review. Use post_review instead.")
+	}
+	if c.err != nil {
+		return Posted{}, c.err
+	}
+
+	p := Posted{Attachments: []Attachment{}}
+	changed := false
+	err := b.db.Update(ctx, func(w *db.Writer) error {
+		before, err := getIssue(ctx, w.Reader, issueID)
+		if err != nil {
+			return err
+		}
+		if n.Status != "" && before.Status == db.StatusReview {
+			return problem(KindConflict, nil, "This issue is waiting for the user's review, so a reply can't change its status. Reply without a status, or post a new review instead.")
+		}
+		changed = n.Status != "" && n.Status != before.Status && before.Status != db.StatusClosed
+		if changed && n.Status == db.StatusClosed {
+			review, err := w.LatestReview(ctx, issueID)
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				return err
+			}
+			if review.Verdict != db.VerdictAmber {
+				return invalid("Only the user can close this issue. An agent may close one only after an amber verdict on its latest review.")
+			}
+		}
+		p.Comment, err = w.AddComment(ctx, db.NewComment{
+			IssueID: issueID, Author: db.AuthorAgent, AgentName: n.AgentName, Kind: db.KindNote, Body: n.Body,
+		})
+		if err != nil {
+			return err
+		}
+		if changed {
+			if _, err := w.UpdateIssue(ctx, issueID, db.IssueUpdate{Status: &n.Status}); err != nil {
+				return err
+			}
+		}
+		after, err := w.GetIssue(ctx, issueID)
+		p.Issue = after.IssueSummary
+		return err
+	})
+	if err != nil {
+		return Posted{}, err
+	}
+	b.commentCreated(p.Issue, db.KindNote)
+	if changed {
+		b.issueChanged(p.Issue)
+	}
+	return p, nil
+}

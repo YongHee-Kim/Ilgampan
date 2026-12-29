@@ -1,0 +1,232 @@
+package db
+
+import "time"
+
+// Status is the state of an issue.
+type Status string
+
+// The issue states.
+const (
+	StatusOpen       Status = "open"
+	StatusInProgress Status = "in_progress"
+	StatusReview     Status = "review"
+	StatusClosed     Status = "closed"
+)
+
+// Author tells whether the user or an agent wrote something.
+type Author string
+
+// The authors.
+const (
+	AuthorHuman Author = "human"
+	AuthorAgent Author = "agent"
+)
+
+// CommentKind is the purpose of a comment.
+type CommentKind string
+
+// The kinds of comment.
+const (
+	KindNote          CommentKind = "note"
+	KindReviewRequest CommentKind = "review_request"
+	KindFeedback      CommentKind = "feedback"
+)
+
+// Verdict is the user's answer to a review.
+type Verdict string
+
+// The verdicts. VerdictNone is the value for a comment that isn't a verdict.
+const (
+	VerdictNone  Verdict = ""
+	VerdictGreen Verdict = "green"
+	VerdictAmber Verdict = "amber"
+	VerdictRed   Verdict = "red"
+)
+
+// Mark is the user's answer to a checklist item.
+type Mark string
+
+// The marks. MarkNone means that the item hasn't been answered.
+const (
+	MarkNone Mark = ""
+	MarkPass Mark = "pass"
+	MarkFail Mark = "fail"
+)
+
+// WaitingOn tells who should act next on an issue.
+type WaitingOn string
+
+// The values of WaitingOn.
+const (
+	WaitingOnNobody WaitingOn = ""
+	WaitingOnAgent  WaitingOn = "agent" // The issue is in the agent inbox.
+	WaitingOnHuman  WaitingOn = "human" // The issue is in review and not in the inbox.
+)
+
+// Project is a project with the number of its issues in each state.
+type Project struct {
+	ID        int64
+	Slug      string
+	Name      string
+	RepoTag   string
+	CreatedAt time.Time
+	Counts    StatusCounts
+}
+
+// StatusCounts is a number of issues for each state.
+type StatusCounts struct {
+	Open       int
+	InProgress int
+	Review     int
+	Closed     int
+}
+
+// NewProject holds the values for [Writer.CreateProject].
+type NewProject struct {
+	Slug    string
+	Name    string
+	RepoTag string
+}
+
+// IssueSummary is an issue as shown in a list, without its body.
+type IssueSummary struct {
+	ID              int64
+	ProjectID       int64
+	ProjectSlug     string
+	Author          Author
+	AgentName       string
+	Title           string
+	Status          Status
+	Labels          []string // Alphabetical, never nil
+	RepoRef         string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	CommentCount    int
+	AttachmentCount int     // Without drafts
+	LatestVerdict   Verdict // The last verdict given, even if a newer review awaits one
+	WaitingOn       WaitingOn
+}
+
+// Issue is an issue with its body.
+type Issue struct {
+	IssueSummary
+	Body string
+}
+
+// NewIssue holds the values for [Writer.CreateIssue].
+type NewIssue struct {
+	ProjectID int64
+	Author    Author
+	AgentName string
+	Title     string
+	Status    Status // Empty means StatusOpen
+	Labels    []string
+	RepoRef   string
+	Body      string
+}
+
+// IssueUpdate holds the changes for [Writer.UpdateIssue]. Nil fields stay as
+// they are.
+type IssueUpdate struct {
+	Title   *string
+	Status  *Status
+	Labels  *[]string // Replaces all labels
+	RepoRef *string
+	Body    *string
+}
+
+// IssueFilter selects issues for [Reader.ListIssues]. Conditions are combined,
+// and a zero field sets no condition.
+type IssueFilter struct {
+	ProjectID int64
+	Status    Status
+	Label     string // Exact match
+	Query     string // Text to find in the title or body, ignoring ASCII case
+	Inbox     bool   // Only issues waiting on an agent
+	Limit     int    // Zero means no limit
+}
+
+// Comment is a comment with its checklist.
+type Comment struct {
+	ID        int64
+	IssueID   int64
+	Author    Author
+	AgentName string
+	Kind      CommentKind
+	Body      string
+	Verdict   Verdict
+	ReviewID  *int64 // The review that a verdict answers, otherwise nil
+	CreatedAt time.Time
+	Checklist []ChecklistItem // In order, never nil
+}
+
+// NewComment holds the values for [Writer.AddComment]. Verdict and ReviewID go
+// together: set both or neither.
+type NewComment struct {
+	IssueID   int64
+	Author    Author
+	AgentName string
+	Kind      CommentKind // Empty means KindNote
+	Body      string
+	Verdict   Verdict
+	ReviewID  *int64
+	Checklist []NewChecklistItem // Numbered from 1 in the order given
+}
+
+// CommentFilter selects comments for [Reader.ListComments]. Conditions are
+// combined, and a zero field sets no condition.
+type CommentFilter struct {
+	AfterID int64 // Only comments with a higher id
+	Latest  int   // Only this many of the newest comments
+}
+
+// ChecklistItem is one criterion of a review, with the user's answer.
+type ChecklistItem struct {
+	ID        int64
+	CommentID int64 // The review request
+	Position  int   // From 1
+	Text      string
+	Sets      []string // Names of the sets to compare, never nil
+	Mark      Mark
+	Note      string
+}
+
+// NewChecklistItem is a criterion to add with a review request.
+type NewChecklistItem struct {
+	Text string
+	Sets []string
+}
+
+// ReviewState is the latest review on an issue and its answer.
+type ReviewState struct {
+	ReviewID int64
+	Verdict  Verdict // VerdictNone until the user answers this review
+}
+
+// Attachment is the record of a media file.
+type Attachment struct {
+	ID        int64
+	IssueID   int64
+	CommentID *int64 // Nil for a draft, or if it belongs to the issue body
+	Set       string // Set and Version are both empty or both filled
+	Version   string
+	Filename  string // Original name, for display only
+	Ext       string // Lowercase, with the dot
+	MimeType  string
+	SizeBytes int64
+	Draft     bool
+	CreatedAt time.Time
+}
+
+// NewAttachment holds the values for [Writer.AddAttachment].
+type NewAttachment struct {
+	IssueID   int64
+	CommentID *int64
+	Set       string
+	Version   string
+	Filename  string
+	Ext       string
+	MimeType  string
+	SizeBytes int64
+	Draft     bool
+}
