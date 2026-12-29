@@ -25,6 +25,16 @@ it("restores text, file details and answers, for each issue and review apart", (
   expect(again.comment(9).empty).toBe(true);
 });
 
+it("still reads drafts that were saved before verdicts were part of them", () => {
+  const old = { saved: Date.now(), text: "Old", files: [file(1)], answers: { 5: { mark: "pass", note: "" } } };
+  localStorage.setItem("ilgampan.draft.v1.verdict.9.17", JSON.stringify(old));
+  const draft = tab().verdict(9, 17);
+  expect(draft).toMatchObject({ text: "Old", files: [file(1)], verdict: "", started: true });
+  expect(draft.answer(5).mark).toBe("pass");
+  draft.verdict = "red";
+  expect(tab().verdict(9, 17)).toMatchObject({ text: "Old", verdict: "red" });
+});
+
 it("removes a draft that is posted or empty", () => {
   const draft = tab().comment(9);
   draft.text = "Hello";
@@ -71,9 +81,11 @@ describe("two tabs", () => {
     two.text = "From two";
     two.addFile(file(2));
     two.setAnswer(6, { mark: "fail" });
+    two.verdict = "amber";
     one.follow();
     for (const draft of [one, two]) {
       expect(draft.text.split("\n\n").sort()).toEqual(["From one", "From two"]);
+      expect(draft.verdict).toBe("amber");
       expect(draft.files.map((f) => f.id)).toEqual([1, 2]);
       expect([5, 6].map((id) => draft.answer(id))).toEqual([
         { mark: "pass", note: "Fine" },

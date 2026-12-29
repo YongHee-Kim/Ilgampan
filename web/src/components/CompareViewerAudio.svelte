@@ -8,10 +8,12 @@
 
   interface Props {
     name: string;
+    /** Shows the name beside the controls. */
+    heading?: boolean;
     /** The parent makes a new component for other files. */
     versions: Attachment[];
   }
-  let { name, versions }: Props = $props();
+  let { name, heading, versions }: Props = $props();
 
   // Nothing is downloaded until the first use.
   const player = untrack(
@@ -27,5 +29,5 @@
 </script>
 
 <div bind:this={player.element}>
-  <CompareViewerControls {player} {name} files={versions} />
+  <CompareViewerControls {player} {name} {heading} files={versions} />
 </div>

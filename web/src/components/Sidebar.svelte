@@ -2,6 +2,8 @@
   import { issuesHref, type Route } from "../lib/router.svelte";
   import type { Project } from "../lib/types";
   import { linkButtonClass, STATUS_TEXT, STATUSES } from "./IssueListShared";
+  import KeyboardHelp from "./KeyboardHelp.svelte";
+  import { isPageKey } from "./KeyboardHelpKeys";
   import SidebarDeleteProject from "./SidebarDeleteProject.svelte";
   import SidebarNewProject from "./SidebarNewProject.svelte";
 
@@ -15,6 +17,7 @@
 
   let menuOpen = $state(false); // Narrow windows only
   let creating = $state(false);
+  let helping = $state(false);
   let deletingId = $state<number | null>(null);
 
   const filter = $derived(route.name === "issues" ? route.filter : null);
@@ -32,6 +35,14 @@
   ];
   const current = (active: boolean) => (active ? "page" : undefined);
 </script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (!isPageKey(event, "?")) return;
+    event.preventDefault();
+    helping = true;
+  }}
+/>
 
 <nav aria-label="Main">
   <div class="flex items-center gap-2">
@@ -98,8 +109,17 @@
         {status ? STATUS_TEXT[status] : "Any status"}
       </a>
     {/each}
+
+    <button
+      class="mt-4 self-start rounded-sm px-2 text-xs text-muted hover:text-ink hover:underline"
+      aria-haspopup="dialog"
+      aria-keyshortcuts="?"
+      onclick={() => (helping = true)}>Keyboard shortcuts</button
+    >
   </div>
 </nav>
+
+{#if helping}<KeyboardHelp onClose={() => (helping = false)} />{/if}
 
 {#if deleting}
   <SidebarDeleteProject

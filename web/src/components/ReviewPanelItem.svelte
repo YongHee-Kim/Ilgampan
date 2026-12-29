@@ -44,15 +44,15 @@
   }
 </script>
 
-<li class="px-3 py-2.5">
+<li class="px-3 py-2">
   <div class="flex gap-2">
     <span class="font-medium text-muted">{item.position}.</span>
     <div class="min-w-0 flex-1"><MarkdownView text={item.text} attachments={issueAttachments} /></div>
   </div>
   {#if item.sets.length}
-    <div class="mt-2"><Attachments {attachments} sets={item.sets} /></div>
+    <div class="mt-1.5"><Attachments {attachments} sets={item.sets} /></div>
   {/if}
-  <div class="mt-2 flex flex-wrap items-start gap-2" role="group" aria-label="Check {item.position}">
+  <div class="mt-1.5 flex flex-wrap items-start gap-2" role="group" aria-label="Check {item.position}">
     {#each MARKS as { mark, text, pressed } (mark)}
       <button
         type="button"

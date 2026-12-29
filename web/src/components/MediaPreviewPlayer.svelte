@@ -4,6 +4,7 @@
   import { mediaElement, MediaSet } from "../lib/playback-media";
   import { playback } from "../lib/playback.svelte";
   import type { Attachment } from "../lib/types";
+  import CompareViewerTimestamp from "./CompareViewerTimestamp.svelte";
 
   interface Props {
     /** The parent makes a new component for another file. */
@@ -51,14 +52,5 @@
 {/if}
 <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
   <p class="min-w-0 text-xs break-all text-muted">{label}</p>
-  <button
-    type="button"
-    class="rounded-md border border-control px-2.5 py-1 hover:bg-hover"
-    title="Add this moment to your comment (key T)"
-    onclick={(e) => {
-      if (e.detail) e.currentTarget.blur(); // So that Space plays, and doesn't press this again
-      playback.used(player);
-      playback.addTimestamp(player);
-    }}>Add timestamp</button
-  >
+  <CompareViewerTimestamp source={() => player} />
 </div>

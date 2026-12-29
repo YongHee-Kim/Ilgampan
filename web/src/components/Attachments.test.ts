@@ -157,3 +157,12 @@ it("shows the video of the chosen version", async () => {
   await vi.waitFor(() => expect(hidden()).toEqual([true, false]));
   expect(play).toHaveBeenCalledTimes(1);
 });
+
+it("shows a sound set on one line without a frame, and frames the others", () => {
+  render(Attachments, { attachments: [...strikes(), file("a.png", "view", "before"), file("b.png", "view", "new")] });
+  const [sound, pictures] = screen.getAllByRole("region");
+  expect(within(sound).getByRole("heading", { name: "strikes C4" })).toBeTruthy();
+  expect(within(sound).getByRole("button", { name: "Add timestamp" }).title).toContain("key T");
+  expect(sound.classList.contains("border")).toBe(false);
+  expect(pictures.classList.contains("border")).toBe(true);
+});

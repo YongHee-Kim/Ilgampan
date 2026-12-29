@@ -2,9 +2,9 @@
   // The controls for any player: one seek bar and time, and a button for each version.
   import { createSubscriber } from "svelte/reactivity";
   import type { Player } from "../lib/playback-player";
-  import { playback } from "../lib/playback.svelte";
   import { formatClock } from "../lib/timestamps";
   import type { Attachment } from "../lib/types";
+  import CompareViewerTimestamp from "./CompareViewerTimestamp.svelte";
   import MediaPreviewDownload from "./MediaPreviewDownload.svelte";
 
   interface Props {
@@ -14,8 +14,10 @@
     name: string;
     /** In the order of the versions. */
     files: Attachment[];
+    /** Shows the name too, on the same line if there is room. */
+    heading?: boolean;
   }
-  let { player, name, files }: Props = $props();
+  let { player, name, files, heading = false }: Props = $props();
 
   const LOADING_DELAY_MS = 150;
   const LENGTH_TOLERANCE = 0.05;
@@ -87,7 +89,11 @@
 </script>
 
 <div class="@container">
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+  <div class={["flex flex-wrap items-center gap-x-3", heading ? "gap-y-1" : "gap-y-2"]}>
+    {#if heading}
+      <!-- The same width in every set, so that the buttons line up. -->
+      <h3 class="w-full font-medium break-words @xl:w-28">{name}</h3>
+    {/if}
     <button
       type="button"
       class="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-solid"
@@ -145,16 +151,7 @@
       {#if slow}Loading…{:else}{clock(shown)}{#if duration}{" / "}{clock(duration)}{/if}{/if}
     </span>
 
-    <button
-      type="button"
-      class="order-1 ml-auto shrink-0 rounded-md border border-control px-2.5 py-1 hover:bg-hover @xl:order-none @xl:ml-0"
-      title="Add this moment to your comment (key T)"
-      onclick={(e) => {
-        letGo(e);
-        playback.used(player);
-        playback.addTimestamp(player);
-      }}>Add timestamp</button
-    >
+    <CompareViewerTimestamp source={() => player} class="order-1 ml-auto @xl:order-none @xl:ml-0" />
   </div>
 
   {#if over}

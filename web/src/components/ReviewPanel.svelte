@@ -6,9 +6,10 @@
   import { drafts, type Draft } from "../lib/drafts.svelte";
   import { showToast } from "../lib/toast.svelte";
   import type { Attachment, Comment, IssueDetail, NewVerdict } from "../lib/types";
+  import ChecklistMark from "./ChecklistMark.svelte";
   import CommentComposerFields from "./CommentComposerFields.svelte";
-  import { buttonClass, linkButtonClass } from "./IssueListShared";
-  import { answerAsText } from "./ReviewPanelMoves";
+  import { buttonClass, linkButtonClass, primaryClass } from "./IssueListShared";
+  import { answerAsText, CHOICES } from "./ReviewPanelMoves";
   import ReviewPanelItem from "./ReviewPanelItem.svelte";
 
   interface Props {
@@ -32,11 +33,37 @@
     red: "Changes requested. The agent takes it from here.",
   };
 
+  const VERDICTS = [
+    {
+      verdict: "green",
+      effect: "Closes the issue.",
+      idle: "text-verdict-green hover:bg-verdict-green-soft",
+      pressed: "bg-verdict-green text-on-solid",
+      border: "border-verdict-green",
+    },
+    {
+      verdict: "amber",
+      effect: "The agent makes new issues, then closes this one.",
+      idle: "text-verdict-amber hover:bg-verdict-amber-soft",
+      pressed: "bg-verdict-amber text-on-solid",
+      border: "border-verdict-amber",
+    },
+    {
+      verdict: "red",
+      effect: "The agent works on it again.",
+      idle: "text-verdict-red hover:bg-verdict-red-soft",
+      pressed: "bg-verdict-red text-on-solid",
+      border: "border-verdict-red",
+    },
+  ] as const;
+
   const uid = $props.id();
+  let panel: HTMLElement;
   let error = $state("");
   /** The server refused the answer, and the page may not know why yet. */
   let refused = $state("");
-  let askedForText = $state(false);
+  /** The user tried to post too early, so the reason stands out. */
+  let tried = $state(false);
   let discarding = $state(false);
 
   const answers = $derived(review.checklist.map((item) => ({ id: item.id, ...draft.answer(item.id) })));
@@ -60,13 +87,37 @@
     return waiting ? refused : "This issue is no longer in review.";
   });
 
-  async function post(verdict: Choice) {
-    if (draft.busy || uploading) return;
-    if (verdict !== "green" && !explained) {
-      askedForText = true;
-      focusField(draft);
-      return;
-    }
+  /** Why the answer can't be posted yet. */
+  const missing = $derived.by(() => {
+    if (draft.uploads.some((u) => u.error)) return "Retry or remove the failed file first.";
+    if (uploading) return "Wait for the upload.";
+    if (!draft.verdict) return "Choose a verdict first.";
+    if (draft.verdict !== "green" && !explained) return "Write a comment or a note first.";
+    return "";
+  });
+
+  function choose(event: MouseEvent & { currentTarget: HTMLElement }, verdict: Choice) {
+    // After a mouse click, Space should pause the sound, and not press this button again.
+    if (event.detail) event.currentTarget.blur();
+    if (draft.busy) return;
+    draft.verdict = draft.verdict === verdict ? "" : verdict;
+    tried = false;
+    error = "";
+  }
+
+  /** The button leads to what is missing. */
+  function onPostClick() {
+    void post();
+    if (!missing || uploading) return;
+    if (draft.verdict) focusField(draft);
+    else panel.querySelector<HTMLElement>("[data-verdict]")?.focus();
+  }
+
+  async function post() {
+    const verdict = draft.verdict;
+    if (draft.busy || over) return;
+    tried = missing !== "";
+    if (missing || !verdict) return;
     const content = draft.snapshot;
     draft.busy = true;
     error = "";
@@ -108,20 +159,26 @@
     focusField(target);
   }
 
+  /** For a text field, the browser is content when the cursor is in view, so the bar could cover the rest of it. */
+  function onkeyup(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const field = document.activeElement;
+    if (event.key !== "Tab" || !field || !event.currentTarget.contains(field) || field.closest(".review-bar")) return;
+    field.scrollIntoView?.({ block: "nearest" }); // jsdom has none
+  }
+
   function focusField(target: Draft) {
     void tick().then(() => document.querySelector<HTMLElement>(`[data-draft="${target.key}"]`)?.focus());
   }
 
   const hasWords = $derived(explained || draft.files.length > 0);
+  const hasChoices = $derived(checked > 0 || draft.verdict !== "");
 </script>
 
-<section class="flex flex-col gap-3" aria-label="Your answer to review {reviewNumber}">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (it only scrolls) -->
+<section bind:this={panel} {onkeyup} class="flex flex-col gap-3" aria-label="Your answer to review {reviewNumber}">
   {#if review.checklist.length}
     <div>
-      <div class="mb-1 flex flex-wrap items-baseline gap-x-3">
-        <h3 class="font-semibold">Checklist</h3>
-        <span class="text-xs text-muted" role="status">{checked} of {answers.length} checked</span>
-      </div>
+      <h3 class="mb-1 font-semibold">Checklist</h3>
       <ol class="divide-y divide-line rounded-md border border-line">
         {#each review.checklist as item (item.id)}
           <ReviewPanelItem {item} {draft} {attachments} issueAttachments={issue.attachments} />
@@ -130,18 +187,16 @@
     </div>
   {/if}
 
-  <CommentComposerFields {draft} label="Comment on review {reviewNumber}" placeholder="What did you notice? What should change?" />
-
-  {#if error}<p class="text-fail" role="alert">{error}</p>{/if}
+  <CommentComposerFields {draft} label="Comment on review {reviewNumber}" placeholder="What did you notice? What should change?" onSubmit={post} />
 
   {#if over}
     <!-- Sticky, so that it is seen at once from anywhere in a long checklist. -->
-    <div class="sticky bottom-2 z-10 rounded-md border border-status-review bg-status-review-soft px-3 py-2">
+    <div class="review-bar sticky bottom-2 z-10 rounded-md border border-status-review bg-status-review-soft px-3 py-2">
       <p role="alert"><strong class="font-semibold">Not posted.</strong> {reason}</p>
       {#if !draft.empty}
         <p class="text-xs">
           Your answer is still here.
-          {#if checked}Marks belong to one review. In a comment they become text, and in another review they are left out.{/if}
+          {#if hasChoices}Marks and verdicts belong to one review. In a comment they become text, and in another review they are left out.{/if}
         </p>
       {/if}
       <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -178,52 +233,65 @@
     </div>
   {:else}
     <div class="@container" role="group" aria-label="Verdict">
-      <div class="grid gap-x-3 gap-y-3 @xl:grid-cols-3">
-        <div>
-          <button
-            type="button"
-            class="w-full rounded-md border border-verdict-green bg-verdict-green px-3 py-1.5 font-medium text-on-solid disabled:opacity-50"
-            aria-describedby="{uid}-green"
-            disabled={draft.busy || uploading}
-            onclick={() => post("green")}>Approve</button
-          >
-          <p class="mt-1 text-xs text-muted" id="{uid}-green">
-            Closes the issue.
-            {#if concerns}<span class="font-medium text-verdict-amber">Note: {concerns}.</span>{/if}
-          </p>
-        </div>
-        <div>
-          <button
-            type="button"
-            class="w-full rounded-md border border-verdict-amber px-3 py-1.5 font-medium text-verdict-amber hover:bg-verdict-amber-soft disabled:opacity-50"
-            aria-describedby="{uid}-amber"
-            disabled={draft.busy || uploading}
-            onclick={() => post("amber")}>Approve with follow-ups</button
-          >
-          <p class="mt-1 text-xs text-muted" id="{uid}-amber">
-            The agent makes new issues, then closes this one.
-            {#if !explained}Needs a comment or a note.{/if}
-          </p>
-        </div>
-        <div>
-          <button
-            type="button"
-            class="w-full rounded-md border border-verdict-red px-3 py-1.5 font-medium text-verdict-red hover:bg-verdict-red-soft disabled:opacity-50"
-            aria-describedby="{uid}-red"
-            disabled={draft.busy || uploading}
-            onclick={() => post("red")}>Request changes</button
-          >
-          <p class="mt-1 text-xs text-muted" id="{uid}-red">
-            The agent works on it again.
-            {#if !explained}Needs a comment or a note.{/if}
-          </p>
-        </div>
+      <div class="grid gap-3 @xl:grid-cols-3">
+        {#each VERDICTS as { verdict, effect, idle, pressed, border } (verdict)}
+          {const chosen = $derived(draft.verdict === verdict)}
+          <div>
+            <button
+              type="button"
+              class={["w-full rounded-md border px-3 py-1.5 font-medium", border, chosen ? pressed : idle]}
+              data-verdict={verdict}
+              aria-pressed={chosen}
+              aria-describedby="{uid}-{verdict}"
+              onclick={(event) => choose(event, verdict)}
+            >
+              {#if chosen}<ChecklistMark mark="pass" />{/if}
+              {CHOICES[verdict]}
+            </button>
+            <p class="mt-1 text-xs text-muted" id="{uid}-{verdict}">{effect}</p>
+          </div>
+        {/each}
       </div>
-      {#if askedForText && !explained}
-        <p class="mt-2 text-fail" role="alert">
-          First write what should change, in the comment{#if review.checklist.length}{" "}or in a note{/if}.
-        </p>
-      {/if}
+    </div>
+
+    <!-- Sticky, so that the progress and the button stay in view in a long review. -->
+    <div class="review-bar sticky bottom-0 z-10 -mx-3 -mb-2 flex items-center gap-3 rounded-b-md border-t border-line bg-canvas px-3 py-2">
+      <button
+        type="button"
+        class={[primaryClass, "shrink-0", (missing || draft.busy) && "opacity-50"]}
+        aria-disabled={missing !== "" || draft.busy}
+        aria-describedby="{uid}-state"
+        onclick={onPostClick}>{draft.busy ? "Posting…" : "Post review"}</button
+      >
+      <div class="min-w-0 text-xs" id="{uid}-state">
+        {#if answers.length}<p class="text-muted" role="status">{checked} of {answers.length} checked</p>{/if}
+        {#if error}
+          <p class="text-fail" role="alert">{error}</p>
+        {:else if missing}
+          <p class={tried ? "font-medium text-fail" : "text-muted"} role={tried ? "alert" : undefined}>{missing}</p>
+        {:else if draft.verdict}
+          <p>
+            {CHOICES[draft.verdict]}.
+            {#if draft.verdict === "green" && concerns}
+              <span class="font-medium text-verdict-amber">Note: {concerns}.</span>
+            {/if}
+          </p>
+        {/if}
+      </div>
     </div>
   {/if}
 </section>
+
+<style>
+  /* Keeps the focus and the text cursor out from under the bar. */
+  :global(html:has(.review-bar)) {
+    scroll-padding-bottom: 5rem;
+  }
+
+  /* On a very low screen the bar would take too much room. */
+  @media (max-height: 25rem) {
+    .review-bar {
+      position: static;
+    }
+  }
+</style>

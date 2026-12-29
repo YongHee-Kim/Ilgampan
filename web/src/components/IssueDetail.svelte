@@ -91,7 +91,7 @@
     {/if}
   </p>
 
-  <div class="sticky top-0 z-10 -mx-1 my-2 flex flex-wrap items-center gap-2 border-b border-line bg-canvas px-1 py-2">
+  <div class="status-bar sticky top-0 z-10 -mx-1 my-2 flex flex-wrap items-center gap-2 border-b border-line bg-canvas px-1 py-2">
     <label class="flex items-center gap-2">
       <span class="font-medium">Status</span>
       <select
@@ -149,7 +149,7 @@
     {#each issue.comments as comment (comment.id)}
       {const files = $derived(filesOf[comment.id] ?? NONE)}
       {const waiting = $derived(issue.status === "review" && comment.id === latestReviewId)}
-      <li class="scroll-mt-16 rounded-md" data-comment-id={comment.id} tabindex="-1">
+      <li class="rounded-md" data-comment-id={comment.id} tabindex="-1">
         <IssueDetailComment
           {issue}
           {comment}
@@ -164,3 +164,10 @@
 
   <CommentComposer issueId={issue.id} inReview={issue.status === "review"} onPosted={() => onChanged()} />
 </div>
+
+<style>
+  /* Keeps the focus, and whatever is scrolled to, out from under the bar. */
+  :global(html:has(.status-bar)) {
+    scroll-padding-top: 4rem;
+  }
+</style>

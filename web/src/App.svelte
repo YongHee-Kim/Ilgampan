@@ -5,7 +5,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import Toasts from "./components/Toasts.svelte";
   import { ApiError, getIssue, listIssues, listProjects, subscribeEvents } from "./lib/api";
-  import { issueHref, router, type Route } from "./lib/router.svelte";
+  import { issueHref, issuesHref, router, type Route } from "./lib/router.svelte";
   import { showToast } from "./lib/toast.svelte";
   import type { BoardEvent, IssueDetail as Issue, IssueFilter, IssueSummary, Project } from "./lib/types";
 
@@ -95,6 +95,19 @@
     return project?.name ?? (filterOf(route).project_id ? "Project" : "All issues");
   });
 
+  // While a search loads, the old results stay, so the search box keeps the focus.
+  const shownList = $derived(list && (list.route === route || sameButSearch(list.route, route)) ? list : null);
+  function sameButSearch(a: Route, b: Route): boolean {
+    if (a.name !== "issues" || b.name !== "issues") return false;
+    return issuesHref({ ...a.filter, q: "" }) === issuesHref({ ...b.filter, q: "" });
+  }
+  // Names the search that these results are for, not the one still loading.
+  const emptyText = $derived.by(() => {
+    if (route.name === "queue") return "Nothing to review.";
+    const q = shownList && filterOf(shownList.route).q;
+    return q ? `No issues match “${q}”.` : "No issues found.";
+  });
+
   // A file dropped beside the comment box would replace the page, and lose the text on it.
   function onStrayDrag(event: DragEvent) {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
@@ -134,11 +147,11 @@
         {:else if failure?.route !== route}
           <p class="text-muted">Loading…</p>
         {/if}
-      {:else if list?.route === route}
+      {:else if shownList}
         <IssueList
           heading={listHeading}
-          issues={list.issues}
-          emptyText={route.name === "queue" ? "Nothing to review." : "No issues found."}
+          issues={shownList.issues}
+          {emptyText}
           filter={filterOf(route)}
           showFilter={route.name === "issues"}
           {projects}

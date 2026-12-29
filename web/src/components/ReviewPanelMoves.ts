@@ -1,10 +1,19 @@
 // Turns an answer that can't be posted any more into plain text for another box.
 import type { DraftContent } from "../lib/drafts.svelte";
-import type { ChecklistItem } from "../lib/types";
+import type { ChecklistItem, Verdict } from "../lib/types";
 
-/** Marks belong to one review, so another review gets only the notes. A comment can still tell the agent the marks. */
+export const CHOICES: Record<Exclude<Verdict, "">, string> = {
+  green: "Approve",
+  amber: "Approve with follow-ups",
+  red: "Request changes",
+};
+
+/**
+ * Marks and the verdict belong to one review, so another review gets only the words.
+ * A comment can still tell the agent about them.
+ */
 export function answerAsText(
-  { text, answers }: DraftContent,
+  { text, verdict, answers }: DraftContent,
   checklist: readonly ChecklistItem[],
   reviewNumber: number,
   withMarks: boolean,
@@ -17,5 +26,6 @@ export function answerAsText(
     const check = `Review ${reviewNumber}, check ${position}${shown && ` (${shown})`}`;
     parts.push(note.trim() ? `${check}: ${note.trim()}` : check);
   }
+  if (withMarks && verdict) parts.push(`Review ${reviewNumber}, verdict not posted: ${CHOICES[verdict]}`);
   return parts.join("\n\n");
 }

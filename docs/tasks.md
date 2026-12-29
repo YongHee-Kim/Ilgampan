@@ -18,11 +18,11 @@ The orchestrator (the main Claude session) owns this file and the other document
 | T08 | F3 Frontend | Safe Markdown and timestamps | medium | T06 | done |
 | T09 | F4 Media review | Media preview and `CompareViewer` | high | T06 | done |
 | T10 | F4 Media review | Checklist and verdict panel | medium | T07, T09 | done |
-| T16 | F4 Media review | One line per sound set, and a separate step to post a verdict | medium | T10 | running |
+| T16 | F4 Media review | One line per sound set, and a separate step to post a verdict | medium | T10 | done |
 | T11 | F5 Web players | Player loading and `WebPlayer`, tested with a dummy player | medium | T13 | later |
 | T12 | F5 Web players | Akbo browser build, in the AkboPlayer project | high | T13, Emscripten | later |
-| T13 | F6 Release | End-to-end and safety tests of the real program | high | T14, T16 | waiting |
-| T14 | F6 Release | Search, keyboard help and list polish | low | T10 | running |
+| T13 | F6 Release | End-to-end and safety tests of the real program | high | T14, T16 | running |
+| T14 | F6 Release | Search, keyboard help and list polish | low | T10 | done |
 | T15 | F6 Release | Move AkboPlayer's reviews to the board | medium | T13 | blocked |
 
 T12 waits until the board is stable; the user decided this on 29/12/2026. T11 waits with it, because nothing else needs it. Until then, agents attach WAV files rendered by `mmlsynth`.

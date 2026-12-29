@@ -5,6 +5,7 @@
   import IssueListLabel from "./IssueListLabel.svelte";
   import IssueListNew from "./IssueListNew.svelte";
   import { primaryClass, STATUS_TEXT } from "./IssueListShared";
+  import IssueListSearch from "./IssueListSearch.svelte";
   import IssueListTime from "./IssueListTime.svelte";
 
   interface Props {
@@ -13,7 +14,7 @@
     emptyText: string;
     /** What the list shows now. Clicking a label adds to it. */
     filter: IssueFilter;
-    /** Shows the filter with links that remove its parts. */
+    /** Shows the search box, and the filter with links that remove its parts. */
     showFilter: boolean;
     projects: Project[];
   }
@@ -54,6 +55,11 @@
   {/if}
 </div>
 
+{#if showFilter}
+  <IssueListSearch {filter} />
+  <p class="sr-only" role="status">{filter.q ? `${plural(issues.length, "issue")} found` : ""}</p>
+{/if}
+
 {#if creating}
   <IssueListNew
     {projects}
@@ -89,12 +95,13 @@
         <div class="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:justify-end sm:self-start">
           {@render count(issue.attachment_count, "file", "M13 7.5 8 12.5a3 3 0 0 1-4.3-4.2l5.5-5.5a2 2 0 0 1 2.9 2.8l-5.4 5.4a1 1 0 0 1-1.4-1.4L10 5")}
           {@render count(issue.comment_count, "comment", "M2.5 3h11v8H7l-3 2.5V11H2.5z")}
-          {#if issue.latest_verdict}<IssueListBadge verdict={issue.latest_verdict} />{/if}
+          <!-- During a review, the last verdict is about an older one. -->
+          {#if issue.latest_verdict && issue.status !== "review"}<IssueListBadge verdict={issue.latest_verdict} />{/if}
           <IssueListBadge status={issue.status} />
         </div>
       </li>
     {/each}
   </ul>
 {:else}
-  <p class="rounded-md border border-line p-6 text-center text-muted">{emptyText}</p>
+  <p class="rounded-md border border-line p-6 text-center break-words text-muted">{emptyText}</p>
 {/if}

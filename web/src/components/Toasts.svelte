@@ -2,7 +2,8 @@
   import { dismissToast, toasts } from "../lib/toast.svelte";
 </script>
 
-<div class="fixed right-4 bottom-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2" role="status">
+<!-- At the top on narrow screens, where the bottom has the bar for posting a review. -->
+<div class="fixed top-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:top-auto md:bottom-4" role="status">
   {#each toasts.items as toast (toast.id)}
     <div
       class={[

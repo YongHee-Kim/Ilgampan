@@ -3,7 +3,7 @@
 // Every change is saved at once. Tabs that show the same draft follow each other through the "storage" event. If two
 // tabs did change it at the same time, their changes are merged, so that no text disappears.
 import { getIssue, mediaUrl } from "./api";
-import type { Attachment, Mark } from "./types";
+import type { Attachment, Mark, Verdict } from "./types";
 
 export interface Answer {
   mark: Mark;
@@ -12,6 +12,8 @@ export interface Answer {
 
 export interface DraftContent {
   text: string;
+  /** Chosen, but not posted. Only for a review. */
+  verdict: Verdict;
   /** Uploaded, and waiting to be claimed by a comment. */
   files: readonly Attachment[];
   /** By the id of the checklist item. Only for a verdict. */
@@ -29,14 +31,14 @@ export interface Upload {
 
 const PREFIX = "ilgampan.draft.v1.";
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-const EMPTY: DraftContent = { text: "", files: [], answers: {} };
+const EMPTY: DraftContent = { text: "", verdict: "", files: [], answers: {} };
 const NO_ANSWER: Answer = { mark: "", note: "" };
 
 const withFiles = (list: readonly Attachment[], more: readonly Attachment[]) => [
   ...list,
   ...more.filter((f) => !list.some((old) => old.id === f.id)),
 ];
-const isEmpty = (c: DraftContent) => !c.text.trim() && !c.files.length && !Object.keys(c.answers).length;
+const isEmpty = (c: DraftContent) => !c.text.trim() && !c.verdict && !c.files.length && !Object.keys(c.answers).length;
 
 export class Draft {
   readonly key: string;
@@ -70,6 +72,12 @@ export class Draft {
   }
   set text(text: string) {
     this.change({ ...this.content, text });
+  }
+  get verdict(): Verdict {
+    return this.content.verdict;
+  }
+  set verdict(verdict: Verdict) {
+    this.change({ ...this.content, verdict });
   }
   get files(): readonly Attachment[] {
     return this.content.files;
@@ -121,6 +129,7 @@ export class Draft {
     });
     this.change({
       text: now.text === content.text ? "" : now.text,
+      verdict: now.verdict === content.verdict ? "" : now.verdict,
       files: now.files.filter((f) => !gone.has(f.id)),
       answers: Object.fromEntries(answers),
     });
@@ -261,6 +270,8 @@ export class DraftStore {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isMark = (value: unknown): value is Mark => value === "" || value === "pass" || value === "fail";
+const isVerdict = (value: unknown): value is Verdict =>
+  value === "" || value === "green" || value === "amber" || value === "red";
 const hasAnswer = (a: Answer) => a.mark !== "" || a.note.trim() !== "";
 const isFile = (value: unknown): value is Attachment =>
   isRecord(value) && typeof value.id === "number" && typeof value.filename === "string";
@@ -278,6 +289,8 @@ function parse(raw: string | null): { saved: number; content: DraftContent } | n
       saved: value.saved,
       content: {
         text: typeof value.text === "string" ? value.text : "",
+        // Drafts from earlier versions have none.
+        verdict: isVerdict(value.verdict) ? value.verdict : "",
         files: Array.isArray(value.files) ? value.files.filter(isFile) : [],
         answers,
       },
@@ -299,6 +312,7 @@ export function merge(base: DraftContent, mine: DraftContent, theirs: DraftConte
   }
   return {
     text: mergeText(base.text, mine.text, theirs.text),
+    verdict: mine.verdict !== base.verdict ? mine.verdict : theirs.verdict,
     files: [
       ...theirs.files.filter((f) => has(mine.files, f.id) || !has(base.files, f.id)),
       ...mine.files.filter((f) => !has(theirs.files, f.id) && !has(base.files, f.id)),

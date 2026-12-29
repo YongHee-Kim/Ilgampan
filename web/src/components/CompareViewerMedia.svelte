@@ -8,11 +8,13 @@
 
   interface Props {
     name: string;
+    /** Shows the name beside the controls. */
+    heading?: boolean;
     kind: "audio" | "video";
     /** The parent makes a new component for other files. */
     versions: Attachment[];
   }
-  let { name, kind, versions }: Props = $props();
+  let { name, heading, kind, versions }: Props = $props();
 
   let box: HTMLElement;
   const elements: HTMLMediaElement[] = $state([]);
@@ -60,5 +62,5 @@
     {/each}
     <p class="mb-1.5 text-xs text-muted">These sounds are long, so there is a short pause when you change version.</p>
   {/if}
-  {#if player}<CompareViewerControls {player} {name} files={versions} />{/if}
+  {#if player}<CompareViewerControls {player} {name} {heading} files={versions} />{/if}
 </div>

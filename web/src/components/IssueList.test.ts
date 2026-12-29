@@ -26,6 +26,19 @@ it("adds a clicked label to the filter", () => {
   expect(link.getAttribute("href")).toBe("#/issues?project_id=1&status=open&label=bass");
 });
 
+it("hides the last verdict while a newer review is waiting", async () => {
+  const [issue] = store.listIssues(new URLSearchParams("project_id=1"));
+  const show = (status: "review" | "in_progress") => ({
+    ...props(),
+    issues: [{ ...issue, status, latest_verdict: "red" as const }],
+  });
+  const view = render(IssueList, show("review"));
+  expect(screen.getByText("In review")).toBeTruthy();
+  expect(screen.queryByText("Changes requested")).toBeNull();
+  await view.rerender(show("in_progress"));
+  expect(screen.getByText("Changes requested")).toBeTruthy();
+});
+
 it("keeps a new issue through a live update and a failed request, then opens it", async () => {
   const view = render(IssueList, props());
   await fireEvent.click(screen.getByRole("button", { name: "New issue" }));
