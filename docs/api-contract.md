@@ -79,7 +79,7 @@ interface WebPlayer {
 | `POST /api/issues/{id}/comments` | `{body, attachment_ids?}` | `Comment` |
 | `POST /api/issues/{id}/verdict` | See below | `IssueDetail` |
 | `POST /api/issues/{id}/attachments` | Multipart: `file`, `draft?` (`1`), `set?`, `version?` | `Attachment` |
-| `GET /api/media/{id}` | | File, with range support |
+| `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
 | `GET /api/players` | | `WebPlayer[]` |
 | `GET /api/events` | | SSE stream |
 | `GET /api/health` | | `{"status": "ok"}` |
