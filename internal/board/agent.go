@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"ilgampan/internal/db"
 )
@@ -130,7 +131,8 @@ func checkReview(n *AgentReview) ([]stagedFile, []db.NewChecklistItem, error) {
 	files := make([]stagedFile, len(n.Attachments))
 	for i, a := range n.Attachments {
 		f := &files[i]
-		f.filename, f.ext = c.filename(a.Path)
+		// Windows ignores these endings when it opens the file.
+		f.filename, f.ext = c.filename(strings.TrimRight(a.Path, `\/. `))
 		f.set, f.version = a.Set, a.Version
 		c.version(&f.set, &f.version)
 		if f.set == "" {

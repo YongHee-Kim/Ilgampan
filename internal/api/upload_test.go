@@ -3,9 +3,11 @@ package api
 import (
 	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUpload(t *testing.T) {
@@ -119,6 +121,43 @@ func TestRefusalReachesAClientThatIsStillSending(t *testing.T) {
 		})
 	}
 	e.wantNoFiles()
+}
+
+// A video of several gigabytes takes longer to refuse than a client may be
+// silent. The user must still learn that it is too large.
+func TestRefusalWaitsWhileDataArrives(t *testing.T) {
+	old := drainTimeout
+	drainTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { drainTimeout = old }) // Before the server closes, no request runs any more.
+	e := newEnv(t, testLimit)
+	e.issue()
+	const parts = 15
+	head, tail := file("큰 영상.mp4", "").header(), "\r\n--"+boundary+"--\r\n"
+	c := e.raw(t, "/api/issues/1/attachments", formType, len(head)+parts*len(zeros)+len(tail))
+	write(t, c, []byte(head))
+	for range parts {
+		write(t, c, zeros)
+		time.Sleep(drainTimeout / 5)
+	}
+	write(t, c, []byte(tail))
+	answer := func(c net.Conn) {
+		t.Helper()
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply{t, resp.StatusCode, resp.Header, body}.refused(413, "limit of 1000 bytes")
+	}
+	answer(c)
+
+	// A client that stops sending is answered too, and doesn't hold the request open.
+	silent := e.raw(t, "/api/issues/1/attachments", formType, 1<<40)
+	write(t, silent, []byte(head+strings.Repeat("0", testLimit+1)))
+	answer(silent)
 }
 
 func TestAbortedUploadLeavesNothing(t *testing.T) {

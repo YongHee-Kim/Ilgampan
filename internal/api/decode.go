@@ -19,11 +19,9 @@ import (
 // a verdict with a full comment and 100 full checklist notes, all in Korean.
 const maxJSONBytes = 8 << 20
 
-// How much of a refused request to read, and for how long.
-const (
-	maxDrainBytes = 4 << 30
-	drainTimeout  = 30 * time.Second
-)
+// drainTimeout is how long a refused request may take to send its next part.
+// Only tests change it.
+var drainTimeout = 30 * time.Second
 
 // requestError is a request that can't be passed on to the board.
 type requestError struct {
@@ -118,11 +116,16 @@ func checkID(name string, id int64) error {
 
 // drain reads what is left of a refused request. Browsers send a whole file
 // before they read the reply, and closing the connection earlier makes them
-// report a network failure instead. A request beyond the limits is cut off.
+// report a network failure instead. So it reads for as long as data arrives.
 func drain(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
-	// Not every ResponseWriter has deadlines. Draining works without.
-	_ = rc.SetReadDeadline(time.Now().Add(drainTimeout))
 	defer rc.SetReadDeadline(time.Time{})
-	_, _ = io.CopyN(io.Discard, r.Body, maxDrainBytes)
+	buf := make([]byte, 64<<10)
+	for {
+		// Not every ResponseWriter has deadlines. Draining works without.
+		_ = rc.SetReadDeadline(time.Now().Add(drainTimeout))
+		if _, err := r.Body.Read(buf); err != nil {
+			return
+		}
+	}
 }

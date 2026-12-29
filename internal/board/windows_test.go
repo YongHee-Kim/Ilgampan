@@ -119,6 +119,25 @@ func TestAgentPaths(t *testing.T) {
 	e.wantAgreement()
 }
 
+// Windows ignores these endings when it opens a file. The name must too, or the
+// user gets a download instead of a player.
+func TestAgentPathEndings(t *testing.T) {
+	e := newEnv(t)
+	id := e.issue().ID
+	good := e.file("a.wav", 3)
+	for _, ending := range []string{`\`, "/", ".", " ", `. .\`} {
+		p, err := e.AgentPostReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: good + ending}}})
+		if err != nil {
+			t.Errorf("%q: %v", ending, err)
+			continue
+		}
+		if a := p.Attachments[0]; a.Filename != "a.wav" || a.MediaType != MediaAudio {
+			t.Errorf("%q: stored as %q, %s", ending, a.Filename, a.MediaType)
+		}
+	}
+	e.wantAgreement()
+}
+
 func TestAgentPathsThroughLinks(t *testing.T) {
 	e := newEnv(t)
 	id := e.issue().ID
