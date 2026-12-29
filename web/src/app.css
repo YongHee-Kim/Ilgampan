@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+/*
+ * Colour tokens. Each one gives utilities such as bg-surface or text-status-open,
+ * and can be used in CSS as var(--color-surface).
+ * The plain colour is for text, icons and solid fills; use text-on-solid on a solid fill.
+ * The -soft colour is a background for text in the plain colour.
+ */
+@theme static {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --color-canvas: #ffffff;
+  --color-surface: #f6f8fa;
+  --color-hover: #eaeef2;
+  --color-line: #d1d9e0;
+  --color-control: #818b98;
+  --color-ink: #1f2328;
+  --color-muted: #59636e;
+  --color-accent: #0860ca;
+  --color-accent-soft: #ddf4ff;
+  --color-on-solid: #ffffff;
+
+  --color-status-open: #17692f;
+  --color-status-open-soft: #dafbe1;
+  --color-status-in-progress: #0860ca;
+  --color-status-in-progress-soft: #ddf4ff;
+  --color-status-review: #835500;
+  --color-status-review-soft: #fff1c2;
+  --color-status-closed: #59636e;
+  --color-status-closed-soft: #eaeef2;
+
+  --color-verdict-green: #17692f;
+  --color-verdict-green-soft: #dafbe1;
+  --color-verdict-amber: #835500;
+  --color-verdict-amber-soft: #fff1c2;
+  --color-verdict-red: #b81d28;
+  --color-verdict-red-soft: #ffebe9;
+
+  --color-pass: #17692f;
+  --color-pass-soft: #dafbe1;
+  --color-fail: #b81d28;
+  --color-fail-soft: #ffebe9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-canvas: #0d1117;
+    --color-surface: #151b23;
+    --color-hover: #212830;
+    --color-line: #3d444d;
+    --color-control: #757d87;
+    --color-ink: #f0f6fc;
+    --color-muted: #9da7b3;
+    --color-accent: #6cb0ff;
+    --color-accent-soft: #14263f;
+    --color-on-solid: #0d1117;
+
+    --color-status-open: #56d364;
+    --color-status-open-soft: #12301b;
+    --color-status-in-progress: #6cb0ff;
+    --color-status-in-progress-soft: #14263f;
+    --color-status-review: #e3b341;
+    --color-status-review-soft: #35280b;
+    --color-status-closed: #9da7b3;
+    --color-status-closed-soft: #262c34;
+
+    --color-verdict-green: #56d364;
+    --color-verdict-green-soft: #12301b;
+    --color-verdict-amber: #e3b341;
+    --color-verdict-amber-soft: #35280b;
+    --color-verdict-red: #ff8c85;
+    --color-verdict-red-soft: #40181b;
+
+    --color-pass: #56d364;
+    --color-pass-soft: #12301b;
+    --color-fail: #ff8c85;
+    --color-fail-soft: #40181b;
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    @apply bg-canvas text-ink text-sm;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
