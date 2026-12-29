@@ -15,6 +15,7 @@
 
 ### Related Documents
 
+* [user-guide.md](user-guide.md): how to build, start and use the board, and how to connect agents.
 * [tasks.md](tasks.md): features, tasks, assignments and progress.
 * [api-contract.md](api-contract.md): exact JSON shapes and rules shared by the backend and frontend.
 * [web-player-contract.md](web-player-contract.md): how to add players for formats browsers don't support, starting with Akbo.
@@ -387,34 +388,34 @@ Each phase ends with something usable. Write tests alongside each phase.
 
 **Build and storage**
 
-* [ ] A fresh clone compiles with `CGO_ENABLED=0 go build ./cmd/server` before the frontend is built.
-* [ ] The full build produces one `.exe` that serves the UI.
-* [ ] Starting the `.exe` from a different folder uses the same database.
-* [ ] Deleting a project removes its rows and media files, with several pooled connections open.
+* [x] A fresh clone compiles with `CGO_ENABLED=0 go build ./cmd/server` before the frontend is built.
+* [x] The full build produces one `.exe` that serves the UI.
+* [x] Starting the `.exe` from a different folder uses the same database.
+* [x] Deleting a project removes its rows and media files, with several pooled connections open.
 
 **Safety**
 
-* [ ] The server isn't reachable from another device.
-* [ ] Requests with a foreign `Host`, and cross-origin browser writes, are rejected.
-* [ ] A script in Markdown, or in an uploaded HTML or SVG file, doesn't run.
+* [ ] The server isn't reachable from another device. (It listens on 127.0.0.1 only; not tried from another device.)
+* [x] Requests with a foreign `Host`, and cross-origin browser writes, are rejected.
+* [x] A script in Markdown, or in an uploaded HTML or SVG file, doesn't run.
 
 **Agent loop**
 
-* [ ] `post_review` updates the open tab through SSE without a refresh.
-* [ ] User feedback puts the issue in the inbox, and an agent reply removes it.
-* [ ] An approval appears in the inbox until an agent replies, and the issue stays closed.
-* [ ] A verdict on an outdated review is refused, and the user's text is kept.
-* [ ] An agent can open a screenshot attached by the user.
-* [ ] MCP responses contain only plain text, with no structured JSON.
+* [x] `post_review` updates the open tab through SSE without a refresh.
+* [x] User feedback puts the issue in the inbox, and an agent reply removes it.
+* [x] An approval appears in the inbox until an agent replies, and the issue stays closed.
+* [x] A verdict on an outdated review is refused, and the user's text is kept.
+* [x] An agent can open a screenshot attached by the user.
+* [x] MCP responses contain only plain text, with no structured JSON.
 
 **Media**
 
-* [ ] Video and audio seek correctly using `206 Partial Content`.
-* [ ] Two versions of an image can be compared in all three modes, including two sets on one comment.
-* [ ] Switching between three audio versions keeps the position, with no gap or click.
-* [ ] A timestamp opens the right version at the right moment, and an agent sees it in `get_issue`.
-* [ ] A sheet with no installed player shows a download link.
-* [ ] An oversized file is rejected without leaving a partial file or database row.
+* [x] Video and audio seek correctly using `206 Partial Content`.
+* [x] Two versions of an image can be compared in all three modes, including two sets on one comment.
+* [ ] Switching between three audio versions keeps the position, with no gap or click. (The position is tested; the user still has to listen.)
+* [x] A timestamp opens the right version at the right moment, and an agent sees it in `get_issue`.
+* [x] A sheet with no installed player shows a download link.
+* [x] An oversized file is rejected without leaving a partial file or database row.
 
 ---
 

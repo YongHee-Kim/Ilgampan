@@ -21,7 +21,7 @@ The orchestrator (the main Claude session) owns this file and the other document
 | T16 | F4 Media review | One line per sound set, and a separate step to post a verdict | medium | T10 | done |
 | T11 | F5 Web players | Player loading and `WebPlayer`, tested with a dummy player | medium | T13 | later |
 | T12 | F5 Web players | Akbo browser build, in the AkboPlayer project | high | T13, Emscripten | later |
-| T13 | F6 Release | End-to-end and safety tests of the real program | high | T14, T16 | running |
+| T13 | F6 Release | End-to-end and safety tests of the real program | high | T14, T16 | done |
 | T14 | F6 Release | Search, keyboard help and list polish | low | T10 | done |
 | T15 | F6 Release | Move AkboPlayer's reviews to the board | medium | T13 | blocked |
 
@@ -38,8 +38,16 @@ T15 changes AkboPlayer's own rules and tools, so it starts only after the user h
 ## Notes for Later Tasks
 
 * **T11:** remove the `GET /api/players` stub in `internal/api/routes.go` when adding the real route.
-* **T13:** connect a real agent client, and stop the program with Ctrl+C in a real console. Try timestamps with real sound, a real oversized file, and a pass using only the keyboard.
-* **T14:** in the issue list, hide the last verdict while a newer review is waiting. "Changes requested" beside "In review" is confusing.
+
+## Known Issues
+
+Found in final testing (T13). None of them loses data.
+
+* **Refusing a very large file is slow** (5 GB: 23 s), because the browser sends all of it first. The page could refuse at once if the API told it the limit.
+* **A second copy opens the database before it checks the folder lock** (`openBoard` in `cmd/server/main.go`). Harmless today, but **fix it before adding a second migration:** a newer version could otherwise upgrade the database of a running older one.
+* **The page doesn't say that the board has stopped** until the user does something. It recovers by itself when the board starts again.
+* **A single media file missing from disk** shows "This browser can't show the file", which is the wrong reason.
+* **If the data folder becomes read-only while the board runs,** the page only says that something went wrong. The log has the reason.
 
 ## File Ownership
 
@@ -57,6 +65,7 @@ Each task changes only its own files, so tasks can run at the same time. If a ta
 | T08 | `web/src/lib/{markdown,timestamps}*`, `web/src/components/MarkdownView*` |
 | T09 | `web/src/lib/playback*`, `web/src/lib/audio/`, `web/src/components/{Attachments,MediaPreview,CompareViewer,ImageCompare}*` |
 | T10 | `web/src/components/{ReviewPanel,Checklist}*`, `web/src/lib/drafts*` |
+| T13 | `cmd/server/e2e_test.go` |
 | T11 | `internal/api/players*`, `web/src/components/WebPlayer*`, `web/src/lib/players*` |
 
 ## Rules for Every Task
