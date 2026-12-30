@@ -16,6 +16,7 @@
 ### Related Documents
 
 * [user-guide.md](user-guide.md): how to build, start and use the board, and how to connect agents.
+* [github-like-board.md](github-like-board.md): labels, assignees, history, references and the other changes agreed in issue #2.
 * [tasks.md](tasks.md): features, tasks, assignments and progress.
 * [api-contract.md](api-contract.md): exact JSON shapes and rules shared by the backend and frontend.
 * [web-player-contract.md](web-player-contract.md): how to add players for formats browsers don't support, starting with Akbo.
