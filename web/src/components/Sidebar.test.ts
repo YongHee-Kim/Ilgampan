@@ -1,13 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApiError, createProject, deleteProject } from "../lib/api";
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ApiError, createProject } from "../lib/api";
+import type { Route } from "../lib/router.svelte";
 import type { Project } from "../lib/types";
 import Sidebar from "./Sidebar.svelte";
 
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   createProject: vi.fn(),
-  deleteProject: vi.fn(),
 }));
 
 const project: Project = {
@@ -21,7 +21,6 @@ const project: Project = {
 const input = (label: RegExp | string) => screen.getByLabelText<HTMLInputElement>(label);
 
 beforeEach(() => vi.resetAllMocks());
-afterEach(() => void (location.hash = ""));
 
 it("suggests a slug until it is edited, and shows a conflict beside it", async () => {
   vi.mocked(createProject).mockRejectedValue(new ApiError(409, 'The slug "cafe-synth" is already used.'));
@@ -41,20 +40,24 @@ it("suggests a slug until it is edited, and shows a conflict beside it", async (
   expect(input(/^Slug/).value).toBe("mine");
 });
 
-it("deletes a project only after a confirmation that says what is lost", async () => {
-  // jsdom can't open dialogs.
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-    this.open = true;
-  };
-  vi.mocked(deleteProject).mockResolvedValue(undefined);
-  const onChanged = vi.fn();
-  render(Sidebar, { projects: [project], route: { name: "issues", filter: { project_id: 1 } }, onChanged });
-  await fireEvent.click(screen.getByRole("button", { name: /^Delete project/ }));
-  expect(screen.getByRole("dialog").textContent).toContain("10 issues");
-  expect(deleteProject).not.toHaveBeenCalled();
-  await fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
-  await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  expect(deleteProject).toHaveBeenCalledWith(1);
-  expect(location.hash).toBe("#/issues");
-  expect(screen.queryByRole("dialog")).toBeNull();
+it("links to the settings of the project on screen only, and marks the page that is open", async () => {
+  const projects = [project, { ...project, id: 2, slug: "shaders", name: "Shaders", repo_tag: "" }];
+  const at = (route: Route) => ({ projects, route, onChanged: vi.fn() });
+  const settings = () => screen.queryByRole("link", { name: "Settings" });
+  const current = () => screen.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
+
+  const view = render(Sidebar, at({ name: "issues", filter: {} }));
+  expect(settings()).toBeNull();
+  await view.rerender(at({ name: "issues", filter: { project_id: 2 } }));
+  expect(settings()?.getAttribute("href")).toBe("#/projects/2/settings");
+  expect(current().map((link) => link.getAttribute("href"))).toEqual(["#/issues?project_id=2"]);
+  await view.rerender(at({ name: "project_settings", projectId: 2 }));
+  expect(current()).toEqual([settings()]);
+});
+
+it("leaves deleting, the repository and the status to other pages", () => {
+  render(Sidebar, { projects: [project], route: { name: "issues", filter: { project_id: 1 } }, onChanged: vi.fn() });
+  expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull();
+  expect(screen.queryByText("piano-repo")).toBeNull();
+  expect(screen.queryByText("Any status")).toBeNull();
 });

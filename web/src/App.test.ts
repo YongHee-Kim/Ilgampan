@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockStore, type HttpError } from "../mock/store";
 import App from "./App.svelte";
+import { drafts } from "./lib/drafts.svelte";
 
 let store: MockStore;
 let sources: EventTarget[];
@@ -38,14 +39,25 @@ beforeEach(() => {
       close() {}
     },
   );
+  localStorage.clear();
+  drafts.reload();
+  Element.prototype.scrollIntoView = vi.fn();
   requests = [];
-  vi.stubGlobal("fetch", async (path: string) => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     requests.push(path);
     const url = new URL(path, "http://localhost");
-    const id = /issues\/(\d+)/.exec(url.pathname)?.[1];
-    if (url.pathname === "/api/projects") return Response.json(store.listProjects());
+    const method = init?.method ?? "GET";
     try {
-      return Response.json(id ? store.getIssue(Number(id)) : store.listIssues(url.searchParams));
+      if (url.pathname === "/api/projects") return Response.json(store.listProjects());
+      const labelsMatch = /^\/api\/projects\/(\d+)\/labels$/.exec(url.pathname);
+      if (labelsMatch) return Response.json(store.listLabels(Number(labelsMatch[1])));
+      if (url.pathname === "/api/refs") return Response.json(store.getRefs(url.searchParams));
+      const issueMatch = /^\/api\/issues\/(\d+)$/.exec(url.pathname);
+      if (issueMatch && method === "DELETE") {
+        store.deleteIssue(Number(issueMatch[1]));
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(issueMatch ? store.getIssue(Number(issueMatch[1])) : store.listIssues(url.searchParams));
     } catch (err) {
       const { status, message } = err as HttpError;
       return Response.json({ error: message }, { status });
@@ -152,8 +164,15 @@ it("takes a deleted issue off the list and out of the counts", async () => {
 it("asks the board only for what it can filter by", async () => {
   await go("#/issues?project_id=1&tab=closed&sort=oldest&assignee=none");
   render(App);
-  await screen.findByRole("link", { name: "First" });
+  await screen.findByText("No closed issues found.");
   expect(requests).toContain("/api/issues?project_id=1");
+
+  const projectFetches = requests.filter((path) => path === "/api/issues?project_id=1").length;
+  await go("#/issues?project_id=1&status=in_progress");
+  await screen.findByText("No open issues found.");
+  expect(requests.filter((path) => path.includes("status="))).toEqual([]);
+  expect(requests.filter((path) => path === "/api/issues?project_id=1")).toHaveLength(projectFetches);
+
   await go("#/issues?assignee=human&tab=open");
   await screen.findByText("No issues found.");
   expect(requests).toContain("/api/issues?assignee=human");
@@ -164,6 +183,7 @@ it("opens the pages for a new issue and for a project's settings", async () => {
   render(App);
   await screen.findByRole("form", { name: "New issue" });
   expect(document.title).toBe("New issue · Review board");
+  await waitFor(() => expect(requests).toContain("/api/projects/1/labels"));
   expect(screen.getByLabelText<HTMLSelectElement>("Project").selectedOptions[0].textContent).toBe("Demo");
   screen.getByRole("button", { name: "Cancel" }).click();
   await screen.findByRole("link", { name: "First" });
@@ -175,4 +195,16 @@ it("opens the pages for a new issue and for a project's settings", async () => {
   await go("#/projects/9/settings");
   await screen.findByText(/This project doesn't exist/);
   expect(requests.filter((path) => path.startsWith("/api/issues"))).toEqual(["/api/issues?project_id=1"]);
+});
+
+it("shows mentioned_in in the sidebar and focuses ?comment=N", async () => {
+  store.createIssue({ project_id: 1, title: "Follow-up", body: "Related to #1" });
+  const reply = store.agentReply(1, "Target comment", undefined, "claude");
+  await go(`#/issues/1?comment=${reply.id}`);
+  render(App);
+  await screen.findByRole("heading", { name: "Mentioned in" });
+  await screen.findByRole("link", { name: /Follow-up/ });
+  const target = (await screen.findByText("Target comment")).closest<HTMLElement>("[data-comment-id]")!;
+  await waitFor(() => expect(document.activeElement).toBe(target));
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 });

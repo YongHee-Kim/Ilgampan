@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addComment, ApiError, uploadAttachment } from "../lib/api";
 import { drafts } from "../lib/drafts.svelte";
 import { playback } from "../lib/playback.svelte";
-import type { Attachment, Comment } from "../lib/types";
+import type { Attachment, Comment, Status } from "../lib/types";
 import CommentComposer from "./CommentComposer.svelte";
 
 vi.mock("../lib/api", async (original) => ({
@@ -15,6 +15,8 @@ vi.mock("../lib/api", async (original) => ({
 const upload = vi.mocked(uploadAttachment);
 const post = vi.mocked(addComment);
 const onPosted = vi.fn();
+const onStatusChange = vi.fn<(next: Status) => Promise<void>>();
+let view: ReturnType<typeof render<typeof CommentComposer>>;
 
 const attachment = (id: number, filename: string): Attachment => ({
   id,
@@ -46,7 +48,7 @@ beforeEach(() => {
   localStorage.clear();
   drafts.reload();
   post.mockResolvedValue({ id: 20 } as Comment);
-  render(CommentComposer, { issueId: 4, onPosted });
+  view = render(CommentComposer, { issueId: 4, onPosted });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -167,4 +169,80 @@ it("inserts a timestamp at the cursor", async () => {
   await waitFor(() => expect(box().value).toBe("Here [9@0:05.2] it clicks"));
   await fireEvent.click(postButton());
   expect(post).toHaveBeenCalledWith(4, { body: "Here [9@0:05.2] it clicks", attachment_ids: [] });
+});
+
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+it("closes or reopens an issue without a comment", async () => {
+  expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
+  await view.rerender({ status: "in_progress", onStatusChange });
+  await fireEvent.click(button("Close issue"));
+  await waitFor(() => expect(onStatusChange.mock.calls).toEqual([["closed"]]));
+  await view.rerender({ status: "closed" });
+  await fireEvent.click(button("Reopen"));
+  await waitFor(() => expect(onStatusChange.mock.calls).toEqual([["closed"], ["open"]]));
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("posts the comment before it closes the issue, and waits for uploads", async () => {
+  await view.rerender({ status: "open", onStatusChange });
+  let finish!: (a: Attachment) => void;
+  upload.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await choose(png("shot.png"));
+  expect(button("Close with comment").disabled).toBe(true);
+  finish(attachment(112, "shot.png"));
+  await waitFor(() => expect(button("Close with comment").disabled).toBe(false));
+
+  let posted!: (comment: Comment) => void;
+  post.mockReturnValue(new Promise((resolve) => (posted = resolve)));
+  await fireEvent.input(box(), { target: { value: "Done" } });
+  await fireEvent.click(button("Close with comment"));
+  expect(post).toHaveBeenCalledWith(4, { body: "Done", attachment_ids: [112] });
+  expect(button("Closing…").disabled).toBe(true);
+  expect(postButton().disabled).toBe(true);
+  expect(onStatusChange).not.toHaveBeenCalled();
+  posted({ id: 21 } as Comment);
+  await waitFor(() => expect(onStatusChange).toHaveBeenCalledWith("closed"));
+  expect(onPosted).toHaveBeenCalledTimes(1);
+  expect(box().value).toBe("");
+});
+
+it("leaves the issue open, and keeps the text, when the comment can't be posted", async () => {
+  await view.rerender({ status: "closed", onStatusChange });
+  post.mockRejectedValue(new ApiError(0, "Can't reach the board."));
+  await fireEvent.input(box(), { target: { value: "Not yet" } });
+  await fireEvent.click(button("Reopen with comment"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Can't reach the board.");
+  await waitFor(() => expect(button("Reopen with comment").disabled).toBe(false));
+  expect(onStatusChange).not.toHaveBeenCalled();
+  expect(box().value).toBe("Not yet");
+});
+
+it("doesn't post the comment twice when only the status failed", async () => {
+  await view.rerender({ status: "open", onStatusChange });
+  onStatusChange.mockRejectedValueOnce(new ApiError(0, "Can't reach the board."));
+  await fireEvent.input(box(), { target: { value: "Done" } });
+  await fireEvent.click(button("Close with comment"));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "The comment was posted, but the status didn't change. Can't reach the board.",
+  );
+  await waitFor(() => expect(button("Close issue").disabled).toBe(false));
+  await fireEvent.click(button("Close issue"));
+  await waitFor(() => expect(onStatusChange).toHaveBeenCalledTimes(2));
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("quotes text below what is there already", async () => {
+  Element.prototype.scrollIntoView = vi.fn(); // jsdom has none.
+  view.component.quote("One\n\n- two\n");
+  expect(box().value).toBe("> One\n>\n> - two\n\n");
+  expect(document.activeElement).toBe(box());
+  await fireEvent.input(box(), { target: { value: "Before\n" } });
+  view.component.quote("> older\r\nnewer");
+  expect(box().value).toBe("Before\n\n> > older\n> newer\n\n");
+  expect(box().selectionStart).toBe(box().value.length);
+  expect(drafts.comment(4).text).toBe(box().value);
+  view.component.quote("  \n");
+  expect(box().value).toBe("Before\n\n> > older\n> newer\n\n");
 });

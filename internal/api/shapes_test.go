@@ -28,55 +28,6 @@ var (
 	utcSeconds  = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
 )
 
-// newTypes are the changes from docs/github-like-board.md. They only count until
-// types.ts has them too.
-const newTypes = `
-export interface IssueLabel {
-  name: string;
-  colour: string;
-  description: string;
-}
-export interface Label {
-  id: number;
-  project_id: number;
-  name: string;
-  colour: string;
-  description: string;
-  issue_count: number;
-}
-export interface IssueEvent {
-  id: number;
-  author: Author;
-  agent_name: string;
-  created_at: string;
-  kind: "status" | "title" | "assignee" | "label_added" | "label_removed";
-  old: string;
-  new: string;
-}
-export interface IssueRef {
-  id: number;
-  title: string;
-  status: Status;
-  project_slug: string;
-  labels: IssueLabel[];
-  author: Author;
-  agent_name: string;
-  created_at: string;
-  excerpt: string;
-}
-export interface IssueSummary {
-  labels: IssueLabel[];
-  assignee: "" | "human" | "agent";
-}
-export interface IssueDetail extends IssueSummary {
-  events: IssueEvent[];
-  mentioned_in: IssueRef[];
-}
-export interface Comment {
-  edited_at: string;
-}
-`
-
 func readTypes(t *testing.T) tsTypes {
 	t.Helper()
 	source, err := os.ReadFile("../../web/src/lib/types.ts")
@@ -84,16 +35,12 @@ func readTypes(t *testing.T) tsTypes {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(source), "\r\n", "\n")
-	if !strings.Contains(text, "interface IssueEvent ") {
-		text += newTypes
-	}
 	ts := tsTypes{map[string][]string{}, map[string]map[string]string{}}
 	for _, m := range tsUnion.FindAllStringSubmatch(text, -1) {
 		ts.unions[m[1]] = texts(m[2])
 	}
 	for _, m := range tsInterface.FindAllStringSubmatch(text, -1) {
 		fields := map[string]string{}
-		maps.Copy(fields, ts.interfaces[m[1]]) // Only newTypes adds to an interface.
 		maps.Copy(fields, ts.interfaces[m[2]])
 		for _, f := range tsField.FindAllStringSubmatch(m[3], -1) {
 			fields[f[1]] = f[2]

@@ -189,6 +189,7 @@
 
   <CommentComposerFields
     {draft}
+    projectId={issue.project_id}
     attachments={issue.attachments}
     label="Comment on review {reviewNumber}"
     placeholder="What did you notice? What should change?"

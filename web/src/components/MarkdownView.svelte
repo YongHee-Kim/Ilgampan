@@ -1,16 +1,34 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { renderMarkdown } from "../lib/markdown";
   import { playback } from "../lib/playback.svelte";
+  import { getRef, loadRefs } from "../lib/refs.svelte";
+  import { issueHref } from "../lib/router.svelte";
   import type { TimestampMatch } from "../lib/timestamps";
   import { showToast } from "../lib/toast.svelte";
-  import type { Attachment } from "../lib/types";
+  import type { Attachment, IssueRef } from "../lib/types";
+  import { STATUS_TEXT } from "./IssueListShared";
+  import IssueRefCard from "./IssueRefCard.svelte";
 
   interface Props {
     text: string;
     /** Of the whole issue. A timestamp of any other attachment stays plain text. */
     attachments: Attachment[];
+    /** When set, task-list items render interactive checkboxes instead of read-only symbols. */
+    onToggleTask?: (index: number, checked: boolean) => void;
+    /** Disables interactive task-list checkboxes while an update is in flight. */
+    taskDisabled?: boolean;
+    /** Exact `upload:N` -> object URL map for local preview of staged images before upload. */
+    localImages?: ReadonlyMap<string, string>;
   }
-  let { text, attachments }: Props = $props();
+  let { text, attachments, onToggleTask, taskDisabled = false, localImages }: Props = $props();
+
+  const REF_TEXT = /^#([1-9]\d{0,4})$/;
+  const LOCAL_IMAGE_PATTERN = /!\[((?:\\.|[^\]\\])*)\]\(<?(upload:[1-9]\d*)>?(?:\s+"[^"]*")?\)/g;
+  const HOVER_CLOSE_MS = 120;
+
+  const uid = $props.id();
+  const cardId = `${uid}-ref-card`;
 
   // Both are strings, so that a refetch with the same content doesn't rebuild the text and lose the selection.
   const body = $derived(text);
@@ -21,9 +39,106 @@
         .map((a) => [a.id, { label: a.version || a.filename, name: a.set ? `${a.set}, ${a.version}` : a.filename }]),
     ),
   );
+  const interactiveTasks = $derived(Boolean(onToggleTask));
+  const localImagesKey = $derived(
+    localImages?.size ? JSON.stringify([...localImages.entries()].filter(([k]) => /^upload:[1-9]\d*$/.test(k))) : "",
+  );
+
+  let container = $state<HTMLDivElement>();
+  let refIds = $state.raw<number[]>([]);
+  let activeCard = $state.raw<{ id: number; anchor: HTMLAnchorElement } | null>(null);
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const activeRef = $derived(activeCard ? getRef(activeCard.id) : null);
+
+  function cancelClose() {
+    if (closeTimer !== undefined) {
+      clearTimeout(closeTimer);
+      closeTimer = undefined;
+    }
+  }
+
+  function closeCard() {
+    cancelClose();
+    if (activeCard) {
+      activeCard.anchor.removeAttribute("aria-describedby");
+      activeCard = null;
+    }
+  }
+
+  function openCard(id: number, anchor: HTMLAnchorElement) {
+    cancelClose();
+    if (activeCard && activeCard.anchor !== anchor) {
+      activeCard.anchor.removeAttribute("aria-describedby");
+    }
+    activeCard = { id, anchor };
+    void loadRefs([id]);
+  }
+
+  function scheduleClose(from: Element | null, relatedTarget: EventTarget | null) {
+    if (isCardOrAnchor(relatedTarget, from)) return;
+    cancelClose();
+    closeTimer = setTimeout(() => {
+      closeTimer = undefined;
+      closeCard();
+    }, HOVER_CLOSE_MS);
+  }
+
+  function isCardOrAnchor(target: EventTarget | null, anchor: Element | null): boolean {
+    if (!(target instanceof Node)) return false;
+    if (anchor?.contains(target)) return true;
+    const cardEl = document.getElementById(cardId);
+    return Boolean(cardEl?.contains(target));
+  }
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape" && activeCard) closeCard();
+  }
+
+  // Keep aria-describedby synchronized while the card is actually visible.
+  $effect(() => {
+    const current = activeCard;
+    const visible = Boolean(current && activeRef);
+    if (!current) return;
+    if (visible) current.anchor.setAttribute("aria-describedby", cardId);
+    else current.anchor.removeAttribute("aria-describedby");
+    return () => {
+      current.anchor.removeAttribute("aria-describedby");
+    };
+  });
+
+  // Clean up any pending hover timer on unmount.
+  $effect(() => () => cancelClose());
+
+  // Update checkbox disabled state without rebuilding the Markdown DOM.
+  $effect(() => {
+    const disabled = taskDisabled;
+    if (!container) return;
+    for (const box of container.querySelectorAll<HTMLInputElement>("input.md-task-box")) {
+      box.disabled = disabled;
+    }
+  });
+
+  // Expand standalone `#N` list items inline once their IssueRef metadata loads.
+  $effect(() => {
+    if (!container) return;
+    const loaded = new Map<number, IssueRef>();
+    for (const id of refIds) {
+      const ref = getRef(id);
+      if (ref) loaded.set(id, ref);
+    }
+    for (const link of container.querySelectorAll<HTMLAnchorElement>('a[data-standalone="1"][data-ref-id]')) {
+      const id = Number(link.dataset.refId);
+      const ref = loaded.get(id);
+      if (!ref) continue;
+      applyStandaloneRef(link, ref);
+    }
+  });
 
   function show(element: HTMLElement) {
     const files = new Map<number, { label: string; name: string }>(JSON.parse(playable));
+    const localMap = localImagesKey ? new Map<string, string>(JSON.parse(localImagesKey)) : null;
+    const withTasks = interactiveTasks;
 
     function timestamp({ clock, ref }: TimestampMatch): Node | null {
       const file = files.get(ref.attachmentId);
@@ -44,7 +159,141 @@
       return button;
     }
 
-    element.replaceChildren(renderMarkdown(body, { timestamp, copy }));
+    function task(index: number, checked: boolean): Node {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.className = "md-task-box";
+      box.checked = checked;
+      box.disabled = untrack(() => taskDisabled);
+      box.addEventListener("change", () => onToggleTask?.(index, box.checked));
+      return box;
+    }
+
+    const fragment = renderMarkdown(body, { timestamp, copy, task: withTasks ? task : undefined });
+    if (localMap?.size) replaceLocalImages(fragment, localMap);
+
+    // Give each interactive checkbox an accessible label derived from its task item text.
+    if (withTasks) {
+      let i = 0;
+      for (const box of fragment.querySelectorAll<HTMLInputElement>("input.md-task-box")) {
+        const textLabel = taskItemText(box.closest("li"));
+        box.setAttribute("aria-label", textLabel || `Task ${i + 1}`);
+        i++;
+      }
+    }
+
+    // Wire issue reference links (`#N`) for preview cards and standalone list-item expansion.
+    const foundIds = new Set<number>();
+    for (const link of fragment.querySelectorAll<HTMLAnchorElement>('a[href^="#/issues/"]')) {
+      const match = REF_TEXT.exec(link.textContent ?? "");
+      if (!match) continue;
+      const id = Number(match[1]);
+      if (link.getAttribute("href") !== issueHref(id)) continue;
+      foundIds.add(id);
+      link.dataset.refId = String(id);
+      if (isStandaloneRefLink(link)) link.dataset.standalone = "1";
+
+      link.addEventListener("mouseenter", () => openCard(id, link));
+      link.addEventListener("mouseover", () => openCard(id, link));
+      link.addEventListener("mouseleave", (event) => scheduleClose(link, event.relatedTarget));
+      link.addEventListener("mouseout", (event) => {
+        if (!link.contains(event.relatedTarget as Node | null)) scheduleClose(link, event.relatedTarget);
+      });
+      link.addEventListener("focus", () => openCard(id, link));
+      link.addEventListener("blur", (event) => {
+        if (!isCardOrAnchor(event.relatedTarget, link)) closeCard();
+      });
+    }
+
+    element.replaceChildren(fragment);
+
+    // Dismiss any card whose anchor was just replaced, without subscribing show() to activeCard.
+    untrack(() => {
+      if (activeCard && !activeCard.anchor.isConnected) closeCard();
+    });
+
+    const ids = [...foundIds];
+    refIds = ids;
+    if (ids.length) void loadRefs(ids);
+  }
+
+  /** Replaces exact `upload:N` image placeholders strictly post-sanitization, outside code elements. */
+  function replaceLocalImages(fragment: DocumentFragment, images: ReadonlyMap<string, string>) {
+    fragment.normalize();
+    const walker = fragment.ownerDocument.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+
+    for (const node of nodes) {
+      if (node.parentElement?.closest("code, pre")) continue;
+      const parts: { index: number; length: number; img: HTMLImageElement }[] = [];
+      for (const match of node.data.matchAll(LOCAL_IMAGE_PATTERN)) {
+        const key = match[2];
+        const src = images.get(key);
+        if (!src) continue;
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = match[1].replace(/\\([\\[\]`])/g, "$1");
+        parts.push({ index: match.index, length: match[0].length, img });
+      }
+      for (const part of parts.sort((a, b) => b.index - a.index)) {
+        node.splitText(part.index + part.length);
+        node.splitText(part.index).replaceWith(part.img);
+      }
+    }
+  }
+
+  function isTaskMarker(node: Node): boolean {
+    if (!(node instanceof Element)) return false;
+    if (node.localName === "input" && node.getAttribute("type") === "checkbox") return true;
+    return node.localName === "span" && node.getAttribute("role") === "img";
+  }
+
+  function isIgnoredSibling(node: Node, allowSublist: boolean): boolean {
+    if (node.nodeType === Node.TEXT_NODE) return !(node.textContent ?? "").trim();
+    if (isTaskMarker(node)) return true;
+    return allowSublist && node instanceof Element && (node.localName === "ul" || node.localName === "ol");
+  }
+
+  function isStandaloneRefLink(link: HTMLAnchorElement): boolean {
+    const parent = link.parentElement;
+    if (!parent) return false;
+    if (parent.localName === "li") {
+      return [...parent.childNodes].every((node) => node === link || isIgnoredSibling(node, true));
+    }
+    if (parent.localName === "p" && parent.parentElement?.localName === "li") {
+      const li = parent.parentElement;
+      const pOnly = [...parent.childNodes].every((node) => node === link || isIgnoredSibling(node, false));
+      if (!pOnly) return false;
+      return [...li.childNodes].every((node) => node === parent || isIgnoredSibling(node, true));
+    }
+    return false;
+  }
+
+  function applyStandaloneRef(link: HTMLAnchorElement, ref: IssueRef) {
+    link.classList.add("md-ref-inline");
+    const badge = document.createElement("span");
+    badge.className = `md-ref-badge md-ref-badge--${ref.status}`;
+    badge.textContent = STATUS_TEXT[ref.status];
+    const title = document.createElement("span");
+    title.className = "md-ref-title";
+    title.textContent = ref.title;
+    const num = document.createElement("span");
+    num.className = "md-ref-num";
+    num.textContent = `#${ref.id}`;
+    link.replaceChildren(badge, " ", title, " ", num);
+  }
+
+  function taskItemText(li: HTMLLIElement | null): string {
+    if (!li) return "";
+    const parts: string[] = [];
+    for (const node of li.childNodes) {
+      if (isTaskMarker(node)) continue;
+      if (node instanceof Element && (node.localName === "ul" || node.localName === "ol")) continue;
+      const chunk = (node.textContent ?? "").trim();
+      if (chunk) parts.push(chunk);
+    }
+    return parts.join(" ").trim();
   }
 
   async function copy(code: string, button: HTMLButtonElement) {
@@ -58,7 +307,19 @@
   }
 </script>
 
-<div class="markdown" {@attach show}></div>
+<svelte:window onkeydown={onWindowKeydown} />
+
+<div class="markdown" bind:this={container} {@attach show}></div>
+
+{#if activeCard && activeRef}
+  <IssueRefCard
+    id={cardId}
+    ref={activeRef}
+    anchor={activeCard.anchor}
+    onEnter={cancelClose}
+    onLeave={(event) => scheduleClose(activeCard?.anchor ?? null, event.relatedTarget)}
+  />
+{/if}
 
 <style>
   .markdown {
@@ -99,6 +360,57 @@
       .md-task {
         list-style: none;
         margin-left: -1.25rem;
+      }
+      .md-task-box {
+        margin-right: 0.35rem;
+        vertical-align: middle;
+        accent-color: var(--color-accent);
+      }
+
+      a.md-ref-inline {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.35rem;
+        color: var(--color-ink);
+        text-decoration: none;
+      }
+      a.md-ref-inline:hover .md-ref-title {
+        color: var(--color-accent);
+        text-decoration: underline;
+      }
+      .md-ref-badge {
+        display: inline-block;
+        border-radius: 9999px;
+        padding: 0.05rem 0.45rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1.3;
+        white-space: nowrap;
+      }
+      .md-ref-badge--open {
+        background: var(--color-status-open-soft);
+        color: var(--color-status-open);
+      }
+      .md-ref-badge--in_progress {
+        background: var(--color-status-in-progress-soft);
+        color: var(--color-status-in-progress);
+      }
+      .md-ref-badge--review {
+        background: var(--color-status-review-soft);
+        color: var(--color-status-review);
+      }
+      .md-ref-badge--closed {
+        background: var(--color-status-closed-soft);
+        color: var(--color-status-closed);
+      }
+      .md-ref-title {
+        font-weight: 500;
+      }
+      .md-ref-num {
+        font-family: var(--font-mono);
+        font-size: 0.85em;
+        color: var(--color-muted);
       }
 
       blockquote {

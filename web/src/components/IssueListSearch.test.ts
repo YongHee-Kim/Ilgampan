@@ -20,6 +20,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (path: string) => {
     const url = new URL(path, "http://localhost");
     if (url.pathname === "/api/projects") return Response.json(store.listProjects());
+    if (url.pathname.endsWith("/labels")) return Response.json(store.listLabels(project.id));
     searches.push(url.searchParams.get("q"));
     return Response.json(store.listIssues(url.searchParams));
   });
@@ -82,13 +83,13 @@ it("forgets an unfinished search when the user leaves the list", async () => {
 });
 
 it("focuses the box with /, but not from another text field", async () => {
-  await fireEvent.click(screen.getByRole("button", { name: "New issue" }));
-  const title = screen.getByLabelText("Title");
-  title.focus();
-  expect(await fireEvent.keyDown(title, { key: "/" })).toBe(true); // Not prevented, so it is typed
-  expect(document.activeElement).toBe(title);
+  await fireEvent.click(screen.getByRole("button", { name: "New project" }));
+  const name = screen.getByLabelText("Name");
+  name.focus();
+  expect(await fireEvent.keyDown(name, { key: "/" })).toBe(true); // Not prevented, so it is typed
+  expect(document.activeElement).toBe(name);
 
-  title.blur();
+  name.blur();
   expect(await fireEvent.keyDown(document.body, { key: "/" })).toBe(false);
   expect(document.activeElement).toBe(box());
 });

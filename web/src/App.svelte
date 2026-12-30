@@ -1,11 +1,15 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import IssueDetail from "./components/IssueDetail.svelte";
   import { reuse } from "./components/IssueDetailReuse";
   import IssueList from "./components/IssueList.svelte";
-  import IssueListNew from "./components/IssueListNew.svelte";
+  import IssueMentionedIn from "./components/IssueMentionedIn.svelte";
+  import NewIssuePage from "./components/NewIssuePage.svelte";
+  import ProjectSettings from "./components/ProjectSettings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Toasts from "./components/Toasts.svelte";
   import { ApiError, getIssue, listIssues, listProjects, subscribeEvents, type Connection } from "./lib/api";
+  import { invalidateRefs } from "./lib/refs.svelte";
   import { issueHref, issuesHref, router, type Route } from "./lib/router.svelte";
   import { showToast } from "./lib/toast.svelte";
   import type { BoardEvent, IssueDetail as Issue, IssueFilter, IssueListQuery, IssueSummary, Project } from "./lib/types";
@@ -43,17 +47,47 @@
     return () => abort.abort();
   });
 
+  // Key the view fetch on what actually changes the server request, so switching tab/status/sort/assignee=none
+  // or jumping to ?comment=N does not refetch or flash "Loading…".
+  const filterKey = (filter: IssueListQuery, withSearch = true) => {
+    const server = filterOf(filter);
+    return JSON.stringify([server.project_id ?? 0, server.assignee ?? "", server.label ?? "", withSearch ? (server.q ?? "") : ""]);
+  };
+
+  const viewKey = $derived.by(() => {
+    if (route.name === "issue") return `issue:${route.id}`;
+    if (route.name === "queue") return "queue";
+    if (route.name === "issues") return `issues:${filterKey(route.filter)}`;
+    return "";
+  });
+
   $effect(() => {
     void viewVersion;
+    const key = viewKey;
+    const target = untrack(() => route);
+    if (!key) return;
     const abort = new AbortController();
-    void loadView(route, abort.signal);
+    void loadView(target, abort.signal);
     return () => abort.abort();
   });
 
-  // A new page starts at the top. A live update keeps its place.
+  // A new page starts at the top. A live update, comment jump, or client-side list change keeps its place.
+  let previousPageKey = "";
   $effect(() => {
-    void route;
-    document.documentElement.scrollTop = 0;
+    const pageKey =
+      route.name === "issue"
+        ? `issue:${route.id}`
+        : route.name === "issues"
+          ? `issues:${filterKey(route.filter)}`
+          : route.name === "new_issue"
+            ? `new_issue:${route.projectId ?? ""}`
+            : route.name === "project_settings"
+              ? `project_settings:${route.projectId}`
+              : route.name;
+    if (pageKey !== previousPageKey) {
+      previousPageKey = pageKey;
+      document.documentElement.scrollTop = 0;
+    }
   });
 
   $effect(() => {
@@ -89,7 +123,7 @@
         const result = await getIssue(target.id, signal);
         if (!signal.aborted) issue = reuse(issue, result);
       } else if (target.name === "queue" || target.name === "issues") {
-        const issues = await listIssues(filterOf(queryOf(target)), signal);
+        const issues = await listIssues(serverFilterOf(target), signal);
         if (!signal.aborted) list = { route: target, issues: reuse(list?.issues, issues) };
       }
       if (!signal.aborted) failure = null;
@@ -104,6 +138,7 @@
   function onEvent(event: BoardEvent) {
     // Status changes alter the counts beside each project.
     if (event.type === "project.changed" || event.type === "issue.changed" || event.type === "issue.deleted") projectsVersion++;
+    if (event.type === "issue.changed" || event.type === "issue.deleted") invalidateRefs([event.issue_id]);
     // If this is the issue that was deleted, the answer is a 404, which the page explains.
     if (route.name !== "issue" || event.type === "project.changed" || event.issue_id === route.id) viewVersion++;
     if (event.type === "comment.created" && event.kind === "review_request") {
@@ -124,9 +159,11 @@
 
   const queryOf = (target: Route): IssueListQuery =>
     target.name === "issues" ? target.filter : target.name === "queue" ? { status: "review" } : {};
-  /** The part of an address that the board can filter by. It doesn't know tabs, sorting or "none". */
-  const filterOf = ({ tab: _tab, sort: _sort, assignee, ...rest }: IssueListQuery): IssueFilter =>
+  /** The part of an address that the board can filter by. It doesn't know tabs, sorting, status on #/issues, or "none". */
+  const filterOf = ({ tab: _tab, sort: _sort, status: _status, assignee, ...rest }: IssueListQuery): IssueFilter =>
     assignee === "human" || assignee === "agent" ? { ...rest, assignee } : rest;
+  const serverFilterOf = (target: Route): IssueFilter =>
+    target.name === "queue" ? { status: "review" } : filterOf(queryOf(target));
   const messageOf = (err: unknown) => (err instanceof ApiError ? err.message : "Something went wrong.");
   const projectId = $derived(
     route.name === "issues" ? route.filter.project_id : route.name === "project_settings" ? route.projectId : undefined,
@@ -147,11 +184,12 @@
     return `${waiting ? `(${waiting}) ` : ""}${page ? `${page} · ` : ""}Review board`;
   });
 
-  // While a search loads, the old results stay, so the search box keeps the focus.
-  const shownList = $derived(list && (list.route === route || sameButSearch(list.route, route)) ? list : null);
-  function sameButSearch(a: Route, b: Route): boolean {
+  // Keep the list mounted when only client-side controls or the search text change, so focus stays put.
+  const shownList = $derived(list && (list.route === route || sameListQuery(list.route, route)) ? list : null);
+  function sameListQuery(a: Route, b: Route): boolean {
+    if (a.name === "queue" && b.name === "queue") return true;
     if (a.name !== "issues" || b.name !== "issues") return false;
-    return issuesHref({ ...a.filter, q: "" }) === issuesHref({ ...b.filter, q: "" });
+    return filterKey(a.filter, false) === filterKey(b.filter, false);
   }
   // Names the search that these results are for, not the one still loading.
   const emptyText = $derived.by(() => {
@@ -159,6 +197,7 @@
     const q = shownList && queryOf(shownList.route).q;
     return q ? `No issues match “${q}”.` : "No issues found.";
   });
+  const widePage = $derived(route.name === "issue" || route.name === "new_issue");
 
   // A file dropped beside the comment box would replace the page, and lose the text on it.
   function onStrayDrag(event: DragEvent) {
@@ -191,7 +230,7 @@
       {/if}
     </div>
 
-    <div class="mx-auto max-w-5xl">
+    <div class={["mx-auto", widePage ? "max-w-6xl" : "max-w-5xl"]}>
       {#if failure?.route === route}
         <p class="mb-4 rounded-md border border-fail bg-fail-soft px-3 py-2 text-fail" role="alert">
           {#if failure.missing && route.name === "issue"}
@@ -209,7 +248,22 @@
         {#if issue?.id === route.id}
           <!-- Keyed by id, so a live update keeps a half-written comment. -->
           {#key issue.id}
-            <IssueDetail {issue} {onChanged} />
+            <IssueDetail
+              {issue}
+              focusCommentId={route.commentId}
+              {onChanged}
+              onDeleted={() => {
+                const pid = issue?.project_id;
+                projectsVersion++;
+                location.hash = issuesHref(pid ? { project_id: pid } : {});
+              }}
+            >
+              {#snippet sidebarExtra()}
+                {#if issue}
+                  <IssueMentionedIn refs={issue.mentioned_in} />
+                {/if}
+              {/snippet}
+            </IssueDetail>
           {/key}
         {:else if failure?.route !== route}
           <p class="text-muted">Loading…</p>
@@ -218,11 +272,14 @@
         <h1 class="mb-3 text-lg font-semibold">New issue</h1>
         <!-- The form chooses the project when it opens, so it needs them all. -->
         {#if projectsLoaded}
-          {#key route}
-            <IssueListNew
+          {#key route.projectId}
+            <NewIssuePage
               {projects}
-              projectId={route.projectId}
-              onCreated={(created) => (location.hash = issueHref(created.id))}
+              initialProjectId={route.projectId}
+              onCreated={(created) => {
+                projectsVersion++;
+                location.hash = issueHref(created.id);
+              }}
               onCancel={() => (location.hash = issuesHref({ project_id: route.name === "new_issue" ? route.projectId : undefined }))}
             />
           {/key}
@@ -231,11 +288,16 @@
         {/if}
       {:else if route.name === "project_settings"}
         {#if project}
-          <h1 class="mb-3 text-lg font-semibold break-words">Settings of {project.name}</h1>
-          <p>
-            There is nothing to set here yet.
-            <a class="text-accent hover:underline" href={issuesHref({ project_id: project.id })}>Show its issues</a>
-          </p>
+          {#key project.id}
+            <ProjectSettings
+              {project}
+              onChanged={() => projectsVersion++}
+              onDeleted={() => {
+                projectsVersion++;
+                location.hash = issuesHref();
+              }}
+            />
+          {/key}
         {:else if projectsLoaded}
           <p>This project doesn't exist. <a class="text-accent hover:underline" href={issuesHref()}>Show all issues</a></p>
         {:else}

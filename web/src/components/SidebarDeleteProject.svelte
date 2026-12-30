@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ApiError, deleteProject } from "../lib/api";
   import type { Project } from "../lib/types";
-  import { buttonClass } from "./IssueListShared";
+  import { buttonClass, dangerClass, plural } from "./IssueListShared";
 
   interface Props {
     project: Project;
@@ -38,7 +38,7 @@
   <h2 id="{uid}-title" class="mb-2 text-base font-semibold break-words">Delete {project.name}?</h2>
   <p id="{uid}-text" class="mb-4">
     {#if total}
-      This deletes its {total === 1 ? "1 issue" : `${total} issues`}, closed ones included, with all their comments,
+      This deletes its {plural(total, "issue")}, closed ones included, with all their comments,
       reviews and files.
     {:else}
       The project has no issues.
@@ -48,10 +48,6 @@
   {#if error}<p class="mb-3 text-fail" role="alert">{error}</p>{/if}
   <div class="flex justify-end gap-2">
     <button class={buttonClass} onclick={onCancel}>Cancel</button>
-    <button
-      class="rounded-md bg-fail px-3 py-1.5 font-medium text-on-solid disabled:opacity-50"
-      disabled={deleting}
-      onclick={confirm}>{deleting ? "Deleting…" : "Delete project"}</button
-    >
+    <button class={dangerClass} disabled={deleting} onclick={confirm}>{deleting ? "Deleting…" : "Delete project"}</button>
   </div>
 </dialog>

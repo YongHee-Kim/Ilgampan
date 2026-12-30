@@ -25,6 +25,10 @@
     attachments?: readonly Attachment[];
     /** Where files go. Without it, the editor takes no files. */
     uploads?: UploadTarget;
+    /** Project context for `#` issue reference suggestions. */
+    projectId?: number;
+    /** Exact `upload:N` -> object URL map for previewing staged images before upload. */
+    localImages?: ReadonlyMap<string, string>;
     /** Ctrl+Enter. The parent checks whether it can post. */
     onSubmit?: () => void;
     /** Gets each key in the text field first. After preventDefault, the editor does nothing with it. */
@@ -44,6 +48,7 @@
   import { picturesIn } from "../lib/markdown";
   import { playback } from "../lib/playback.svelte";
   import { showToast } from "../lib/toast.svelte";
+  import IssueRefSuggest from "./IssueRefSuggest.svelte";
   import MarkdownEditorFiles from "./MarkdownEditorFiles.svelte";
   import MarkdownEditorTabs from "./MarkdownEditorTabs.svelte";
   import MarkdownEditorToolbar from "./MarkdownEditorToolbar.svelte";
@@ -59,6 +64,8 @@
     placeholder = "",
     attachments = [],
     uploads,
+    projectId,
+    localImages,
     onSubmit,
     onKey,
     onCursor,
@@ -69,6 +76,7 @@
   const SHORTCUTS: Record<string, Tool> = { b: "bold", i: "italic", e: "code", k: "link" };
   const uid = $props.id();
   let textarea: HTMLTextAreaElement;
+  let suggest: IssueRefSuggest | undefined;
   let preview = $state(false);
   let composing = false;
   let shift = false;
@@ -106,6 +114,10 @@
     if (draft.finished.size) untrack(swapPlaceholders);
   });
 
+  $effect(() => {
+    if (preview) suggest?.dismiss();
+  });
+
   /** Replaces the placeholders of uploads that are over, unless that would disturb an input method. */
   function swapPlaceholders() {
     if (composing || draft.busy) return;
@@ -121,6 +133,11 @@
     preview = false; // Only a script can focus the field during a preview, to lead the user to it.
     useField();
     swapPlaceholders();
+    tellCursor();
+  }
+
+  function onblur() {
+    suggest?.dismiss();
   }
 
   // Files
@@ -183,7 +200,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     shift = event.shiftKey;
-    onKey?.(event);
+    suggest?.handleKey(event);
+    if (!event.defaultPrevented) onKey?.(event);
     if (event.defaultPrevented || event.isComposing || composing || !(event.ctrlKey || event.metaKey)) return;
     if (event.shiftKey || event.altKey) return;
     // With a Korean keyboard switched on, `key` may not be a Latin letter, so go by the key's place.
@@ -216,16 +234,26 @@
     const type = (event as InputEvent).inputType;
     if (type === "historyUndo") undoPast(textarea, draft.finished);
     if (type === "historyRedo") redoPast(textarea, draft.finished);
+    tellCursor();
+  }
+
+  function oncompositionstart() {
+    composing = true;
+    suggest?.dismiss();
   }
 
   function oncompositionend() {
     composing = false;
+    tellCursor();
     // The next syllable may start at once.
     setTimeout(() => textarea && swapPlaceholders(), 300);
   }
 
   function tellCursor() {
-    if (onCursor && document.activeElement === textarea) onCursor({ field: textarea, ...selected(), composing });
+    if (!textarea || document.activeElement !== textarea || preview) return;
+    const cursor: EditorCursor = { field: textarea, ...selected(), composing };
+    suggest?.handleCursor(cursor);
+    onCursor?.(cursor);
   }
   onMount(() => {
     document.addEventListener("selectionchange", tellCursor);
@@ -262,11 +290,12 @@
           bind:this={textarea}
           tabindex={preview ? -1 : 0}
           {onfocus}
+          {onblur}
           {onpaste}
           {onkeydown}
           {onbeforeinput}
           {oninput}
-          oncompositionstart={() => (composing = true)}
+          {oncompositionstart}
           {oncompositionend}
         ></textarea>
       </div>
@@ -277,12 +306,14 @@
             <MarkdownView
               text={draft.textWith((upload) => `Uploading ${plain(upload.file.name)}…`)}
               attachments={[...attachments, ...draft.files]}
+              {localImages}
             />
           {:else}
             <p class="text-muted">Nothing to preview.</p>
           {/if}
         </div>
       {/if}
+      <IssueRefSuggest bind:this={suggest} {projectId} onSelect={edit} />
       {@render overlay?.()}
     </div>
   </div>

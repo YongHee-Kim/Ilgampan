@@ -20,6 +20,9 @@ export const VERDICT_TEXT: Record<Exclude<Verdict, "">, string> = {
 export const authorName = (item: { author: string; agent_name: string }) =>
   item.author === "human" ? "You" : item.agent_name || "Agent";
 
+/** "1 issue", "2 issues". */
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
 /** "Audio, dsp ,," becomes ["Audio", "dsp"]. The server does the rest. */
 export const splitLabels = (text: string) =>
   text
@@ -29,6 +32,7 @@ export const splitLabels = (text: string) =>
 
 export const buttonClass = "rounded-md border border-control px-3 py-1.5 font-medium hover:bg-hover disabled:opacity-50";
 export const primaryClass = "rounded-md bg-accent px-3 py-1.5 font-medium text-on-solid disabled:opacity-50";
+export const dangerClass = "rounded-md bg-fail px-3 py-1.5 font-medium text-on-solid disabled:opacity-50";
 export const linkButtonClass = "rounded-sm text-accent hover:underline disabled:opacity-50";
 export const inputClass = "w-full rounded-md border border-control bg-canvas px-2 py-1.5";
 

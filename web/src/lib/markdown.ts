@@ -13,6 +13,8 @@ export interface MarkdownOptions {
   timestamp?: (match: TimestampMatch) => Node | null;
   /** Called with the text of a code block. No Copy buttons without it. */
   copy?: (code: string, button: HTMLButtonElement) => void;
+  /** Returns a replacement node for a task-list checkbox, or null for the read-only symbol. */
+  task?: (index: number, checked: boolean) => Node | null;
 }
 
 const ALLOWED_TAGS = [
@@ -59,7 +61,7 @@ function source(raw: string): string {
 export function renderMarkdown(text: string, options: MarkdownOptions = {}): DocumentFragment {
   let fragment: DocumentFragment;
   try {
-    fragment = sanitize(marked.parse(text, { async: false }));
+    fragment = sanitize(marked.parse(text, { async: false }), options.task);
   } catch {
     // Extremely deep nesting can exhaust the stack. The text must still be readable.
     fragment = document.createDocumentFragment();
@@ -89,7 +91,7 @@ export function picturesIn(text: string): Set<string> {
 }
 
 /** Layers 2 and 3. Safe for any HTML, even if layer 1 let some through. Exported for tests. */
-export function sanitize(html: string): DocumentFragment {
+export function sanitize(html: string, task?: MarkdownOptions["task"]): DocumentFragment {
   // The nodes belong to a document without a window, so no image loads before the checks below.
   const fragment = DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
@@ -104,7 +106,11 @@ export function sanitize(html: string): DocumentFragment {
   if (!fragment) return document.createDocumentFragment();
   for (const image of fragment.querySelectorAll("img")) checkImage(image);
   for (const link of fragment.querySelectorAll("a")) checkLink(link);
-  for (const box of fragment.querySelectorAll("input")) replaceCheckbox(box);
+  let taskIndex = 0;
+  for (const box of fragment.querySelectorAll("input")) {
+    const isTask = box.getAttribute("type") === "checkbox";
+    replaceCheckbox(box, isTask ? taskIndex++ : -1, isTask ? task : undefined);
+  }
   return fragment;
 }
 
@@ -128,13 +134,18 @@ function checkImage(image: HTMLImageElement) {
   image.replaceWith(link);
 }
 
-function replaceCheckbox(box: HTMLInputElement) {
+function replaceCheckbox(box: HTMLInputElement, index: number, task?: MarkdownOptions["task"]) {
   const done = box.hasAttribute("checked");
+  box.closest("li")?.classList.add("md-task");
+  const custom = index >= 0 ? task?.(index, done) : null;
+  if (custom) {
+    box.replaceWith(custom);
+    return;
+  }
   const symbol = box.ownerDocument.createElement("span");
   symbol.setAttribute("role", "img");
   symbol.setAttribute("aria-label", done ? "Done" : "Not done");
   symbol.textContent = done ? "☑" : "☐";
-  box.closest("li")?.classList.add("md-task");
   box.replaceWith(symbol);
 }
 
