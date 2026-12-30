@@ -41,13 +41,9 @@ T15 changes AkboPlayer's own rules and tools, so it starts only after the user h
 
 ## Known Issues
 
-Found in final testing (T13). None of them loses data.
+* **Video and sound in a comparison** don't say when a file is missing from the disk. Single files and pictures do.
 
-* **Refusing a very large file is slow** (5 GB: 23 s), because the browser sends all of it first. The page could refuse at once if the API told it the limit.
-* **A second copy opens the database before it checks the folder lock** (`openBoard` in `cmd/server/main.go`). Harmless today, but **fix it before adding a second migration:** a newer version could otherwise upgrade the database of a running older one.
-* **The page doesn't say that the board has stopped** until the user does something. It recovers by itself when the board starts again.
-* **A single media file missing from disk** shows "This browser can't show the file", which is the wrong reason.
-* **If the data folder becomes read-only while the board runs,** the page only says that something went wrong. The log has the reason.
+New work is tracked as issues on the board itself, in the project `ilgampan`. The design is in [github-like-board.md](github-like-board.md).
 
 ## File Ownership
 

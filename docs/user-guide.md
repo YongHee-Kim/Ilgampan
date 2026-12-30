@@ -60,3 +60,5 @@ Press `?` on the page for all keyboard shortcuts.
 ## Back It Up
 
 Stop the board, then copy the whole data folder. The database and the media belong together. Git ignores the default data folder, so committing the repository doesn't back it up.
+
+A new version of the board may need to change the database. It then saves a copy beside it first, such as `board.db.v1-2026-12-30-212818.backup`, and never deletes these copies. To go back to one: stop the board, move `board.db`, `board.db-wal` and `board.db-shm` out of the data folder, copy the backup to `board.db`, and start the older version of the program.

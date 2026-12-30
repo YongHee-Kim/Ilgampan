@@ -6,7 +6,7 @@ Exact shapes shared by the Go backend, the Svelte frontend and the mock server. 
 
 * JSON uses `snake_case`. Every field is always present. Empty text is `""` and empty lists are `[]`, never `null`. Only fields marked `| null` can be null.
 * Times are ISO-8601 UTC, such as `2026-12-29T21:30:00Z`.
-* Errors return `{"error": "Readable message"}` with 400 (invalid), 403 (refused origin or host), 404 (not found), 409 (out of date), 413 (too large) or 500 (a fault in the board). An unknown `/api` address or method returns 404.
+* Errors return `{"error": "Readable message"}` with 400 (invalid), 403 (refused origin or host), 404 (not found), 409 (out of date), 413 (too large) or 500 (a fault in the board, or a full disk or read-only data folder, which the message names). An unknown `/api` address or method returns 404.
 * Creating returns 201 with the full object. Updating returns 200 with the full object. Deleting returns 204.
 
 ## Types
@@ -82,12 +82,13 @@ interface WebPlayer {
 | `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
 | `GET /api/players` | | `WebPlayer[]` |
 | `GET /api/events` | | SSE stream |
-| `GET /api/health` | | `{"status": "ok"}` |
+| `GET /api/health` | | `{"status": "ok", "max_file_bytes": 104857600}` |
 
 * `waiting_on` is `agent` if the issue is in the inbox (plan, section 5). Otherwise it is `human` if the status is `review`, or empty. The review queue therefore filters by `status=review`, not by `waiting_on`.
 * `latest_verdict` is the last verdict given, even if a newer review is waiting.
 * `PATCH` refuses `status: "review"` with 400 unless the issue is already in `review`. Only `post_review` starts a review.
 * A slug is 1 to 40 characters: `a-z`, `0-9` and `-`.
+* The page reads `max_file_bytes` before each upload and refuses a larger file itself, in the server's words.
 * `q` searches titles and bodies.
 * Labels are trimmed, lowercased and without duplicates.
 * `body` in a comment may be empty only if it has attachments.
