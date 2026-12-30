@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { IssueDetail, IssueSummary } from "../src/lib/types.ts";
 import { createMockHandler } from "./server.ts";
+import { MAX_UPLOAD_BYTES } from "./store.ts";
 
 let server: Server;
 let base: string;
@@ -26,6 +27,16 @@ async function reviewIssue(): Promise<IssueDetail> {
   const list = (await (await send("GET", "/api/issues?status=review&label=dsp")).json()) as IssueSummary[];
   return (await send("GET", `/api/issues/${list[0].id}`)).json();
 }
+
+it("gives its file limit, and the board's words for a file over it", async () => {
+  expect(await (await send("GET", "/api/health")).json()).toEqual({ status: "ok", max_file_bytes: MAX_UPLOAD_BYTES });
+  const res = await fetch(`${base}/api/issues/1/attachments`, {
+    method: "POST",
+    body: new Uint8Array(MAX_UPLOAD_BYTES + 2 * 1024 * 1024),
+  });
+  expect(res.status).toBe(413);
+  expect(await res.json()).toEqual({ error: "The file is larger than the limit of 100 MB." });
+});
 
 it("serves byte ranges", async () => {
   const wav = (await reviewIssue()).attachments.find((a) => a.ext === ".wav")!;

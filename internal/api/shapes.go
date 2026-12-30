@@ -11,6 +11,11 @@ import (
 // The types below are the contract's response shapes, and web/src/lib/types.ts
 // has the same ones. No field may use omitempty, and only pointers may be null.
 
+type health struct {
+	Status       string `json:"status"`
+	MaxFileBytes int64  `json:"max_file_bytes"`
+}
+
 type project struct {
 	ID        int64  `json:"id"`
 	Slug      string `json:"slug"`

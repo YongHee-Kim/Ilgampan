@@ -4,6 +4,7 @@
   import MediaPreviewDownload from "./MediaPreviewDownload.svelte";
   import MediaPreviewFullSize from "./MediaPreviewFullSize.svelte";
   import MediaPreviewPlayer from "./MediaPreviewPlayer.svelte";
+  import MediaPreviewProblem from "./MediaPreviewProblem.svelte";
 
   interface Props {
     attachment: Attachment;
@@ -49,8 +50,11 @@
     <!-- T11: if a web player takes this extension, show it here. Without one, show this link. -->
     <p>
       {#if attachment.version}<span class="mr-1">{attachment.version}:</span>{/if}
-      <MediaPreviewDownload {attachment} />
-      {#if failed}<span class="block text-muted">This browser can't show the file.</span>{/if}
+      {#if failed}
+        <MediaPreviewProblem {attachment} onback={() => (failedId = null)} />
+      {:else}
+        <MediaPreviewDownload {attachment} />
+      {/if}
     </p>
   {/if}
 </div>

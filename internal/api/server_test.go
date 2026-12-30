@@ -8,13 +8,6 @@ import (
 	"testing/fstest"
 )
 
-func TestHealth(t *testing.T) {
-	w := request(newTestHandler(builtPage), "GET", "/api/health", "localhost:8080")
-	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"status":"ok"}` {
-		t.Errorf("got %d %q", w.Code, w.Body)
-	}
-}
-
 func TestUnknownServerPathsNeverShowThePage(t *testing.T) {
 	h := newTestHandler(builtPage)
 	for _, path := range []string{

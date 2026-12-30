@@ -34,9 +34,6 @@ func New(cfg Config, routes ...func(*http.ServeMux)) http.Handler {
 		cfg.Heartbeat = defaultHeartbeat
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
 	mux.HandleFunc("GET /api/events", streamEvents(cfg.Events, cfg.Heartbeat))
 	mux.Handle("/", fallback(cfg.Page))
 	for _, register := range routes {

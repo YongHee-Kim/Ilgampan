@@ -82,6 +82,12 @@ export interface Attachment {
   created_at: string;
 }
 
+export interface Health {
+  status: "ok";
+  /** Largest size of one file. */
+  max_file_bytes: number;
+}
+
 export interface WebPlayer {
   folder: string;
   name: string;

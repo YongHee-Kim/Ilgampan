@@ -179,7 +179,7 @@
   {#if review.checklist.length}
     <div>
       <h3 class="mb-1 font-semibold">Checklist</h3>
-      <ol class="divide-y divide-line rounded-md border border-line">
+      <ol class="mb-2 flex flex-col gap-5">
         {#each review.checklist as item (item.id)}
           <ReviewPanelItem {item} {draft} {attachments} issueAttachments={issue.attachments} />
         {/each}

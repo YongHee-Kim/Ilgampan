@@ -4,7 +4,7 @@
   import IssueList from "./components/IssueList.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Toasts from "./components/Toasts.svelte";
-  import { ApiError, getIssue, listIssues, listProjects, subscribeEvents } from "./lib/api";
+  import { ApiError, getIssue, listIssues, listProjects, subscribeEvents, type Connection } from "./lib/api";
   import { issueHref, issuesHref, router, type Route } from "./lib/router.svelte";
   import { showToast } from "./lib/toast.svelte";
   import type { BoardEvent, IssueDetail as Issue, IssueFilter, IssueSummary, Project } from "./lib/types";
@@ -14,6 +14,13 @@
   let list = $state.raw<{ route: Route; issues: IssueSummary[] } | null>(null);
   let issue = $state.raw<Issue | null>(null);
   let failure = $state.raw<{ route: Route; message: string; missing: boolean } | null>(null);
+
+  // A restart takes under 3 seconds, and the browser tries again about 3 seconds after the stream
+  // drops. Waiting a little longer than that keeps a restart from flashing the message.
+  const STOPPED_AFTER_MS = 5000;
+  // The stream closes while the tab is hidden, but the number in the title has to stay right there.
+  const HIDDEN_CHECK_MS = 30_000;
+  let stopped = $state(false);
 
   let projectsVersion = $state(0);
   let viewVersion = $state(0);
@@ -44,7 +51,32 @@
     document.documentElement.scrollTop = 0;
   });
 
-  $effect(() => subscribeEvents({ onEvent, onReconnect: refreshAll }));
+  $effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function onConnection(connection: Connection) {
+      // Each failed try reports "lost" again, so the wait counts from the first one.
+      if (connection === "lost") {
+        timer ??= setTimeout(() => (stopped = true), STOPPED_AFTER_MS);
+        return;
+      }
+      clearTimeout(timer);
+      timer = undefined;
+      if (connection === "open") stopped = false;
+    }
+    const unsubscribe = subscribeEvents({ onEvent, onReconnect: refreshAll, onConnection });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  });
+
+  $effect(() => {
+    const timer = setInterval(() => {
+      // Says nothing if it fails: nobody is looking, and the next try may work.
+      if (document.hidden) listProjects().then((result) => (projects = result), () => {});
+    }, HIDDEN_CHECK_MS);
+    return () => clearInterval(timer);
+  });
 
   async function loadView(target: Route, signal: AbortSignal) {
     try {
@@ -95,6 +127,14 @@
     return project?.name ?? (filterOf(route).project_id ? "Project" : "All issues");
   });
 
+  const title = $derived.by(() => {
+    let page = "";
+    if (route.name === "issue") page = issue?.id === route.id ? `#${route.id} ${issue.title}` : `#${route.id}`;
+    else if (route.name !== "not_found") page = listHeading;
+    const waiting = projects.reduce((sum, p) => sum + p.counts.review, 0);
+    return `${waiting ? `(${waiting}) ` : ""}${page ? `${page} · ` : ""}Review board`;
+  });
+
   // While a search loads, the old results stay, so the search box keeps the focus.
   const shownList = $derived(list && (list.route === route || sameButSearch(list.route, route)) ? list : null);
   function sameButSearch(a: Route, b: Route): boolean {
@@ -118,12 +158,27 @@
 
 <svelte:window ondragover={onStrayDrag} ondrop={onStrayDrag} />
 
+<svelte:head><title>{title}</title></svelte:head>
+
 <div class="flex min-h-screen flex-col md:flex-row">
   <aside class="shrink-0 border-b border-line bg-surface p-3 md:w-60 md:border-r md:border-b-0">
     <Sidebar {projects} {route} onChanged={() => projectsVersion++} />
   </aside>
 
-  <main class="min-w-0 flex-1 px-4 py-4 md:px-6">
+  <!-- While the message shows, the issue's status bar, which also sticks to the top, sits below it. -->
+  <main class={["min-w-0 flex-1 px-4 pb-4 md:px-6", stopped && "stopped [&_.status-bar]:top-7"]}>
+    <!-- Always here, with room of its own: screen readers then announce the message, and nothing
+         moves when it appears. -->
+    <div class="pointer-events-none sticky top-0 z-30 -mx-4 h-7 md:-mx-6" role="status">
+      {#if stopped}
+        <p
+          class="pointer-events-auto flex min-h-full items-center justify-center border-b border-fail bg-fail-soft px-4 text-center font-medium text-fail"
+        >
+          Can't reach the board. Unposted text is kept.
+        </p>
+      {/if}
+    </div>
+
     <div class="mx-auto max-w-5xl">
       {#if failure?.route === route}
         <p class="mb-4 rounded-md border border-fail bg-fail-soft px-3 py-2 text-fail" role="alert">
@@ -164,3 +219,10 @@
 </div>
 
 <Toasts />
+
+<style>
+  /* Keeps the focus, and whatever is scrolled to, out from under both bars. */
+  :global(html:has(.stopped .status-bar)) {
+    scroll-padding-top: 6rem;
+  }
+</style>

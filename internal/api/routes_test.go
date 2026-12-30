@@ -13,6 +13,16 @@ import (
 	"ilgampan/internal/db"
 )
 
+func TestHealthGivesTheFileLimit(t *testing.T) {
+	for _, limit := range []int64{testLimit, 100 << 20} {
+		r := newEnv(t, limit).get("/api/health")
+		want := fmt.Sprintf(`{"status":"ok","max_file_bytes":%d}`, limit)
+		if r.status != 200 || strings.TrimSpace(string(r.body)) != want {
+			t.Errorf("got %d %s, want %s", r.status, r.body, want)
+		}
+	}
+}
+
 func TestProjects(t *testing.T) {
 	e := newEnv(t, testLimit)
 	var p project

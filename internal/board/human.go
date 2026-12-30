@@ -18,6 +18,7 @@ func (b *Board) CreateProject(ctx context.Context, n db.NewProject) (db.Project,
 		return db.Project{}, c.err
 	}
 	p, err := b.db.CreateProject(ctx, n)
+	err = b.inDataFolder(err)
 	if errors.Is(err, db.ErrConflict) {
 		return db.Project{}, problem(KindConflict, err, `The slug "%s" is already in use.`, n.Slug)
 	}
@@ -33,7 +34,7 @@ func (b *Board) CreateProject(ctx context.Context, n db.NewProject) (db.Project,
 func (b *Board) DeleteProject(ctx context.Context, id int64) error {
 	var issueIDs []int64
 	var files []db.Attachment
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		issues, err := w.ListIssues(ctx, db.IssueFilter{ProjectID: id})
 		if err != nil {
 			return err
@@ -98,7 +99,7 @@ func (b *Board) createIssue(ctx context.Context, n db.NewIssue, project func(*db
 		return IssueDetail{}, c.err
 	}
 	var d IssueDetail
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		p, err := project(w.Reader)
 		if err != nil {
 			return err
@@ -148,7 +149,7 @@ func (b *Board) UpdateIssue(ctx context.Context, id int64, u db.IssueUpdate) (Is
 		return IssueDetail{}, c.err
 	}
 	var d IssueDetail
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		issue, err := getIssue(ctx, w.Reader, id)
 		if err != nil {
 			return err
@@ -189,7 +190,7 @@ func (b *Board) AddNote(ctx context.Context, issueID int64, n NewNote) (db.Comme
 	}
 	var issue db.Issue
 	var comment db.Comment
-	err := b.db.Update(ctx, func(w *db.Writer) (err error) {
+	err := b.update(ctx, func(w *db.Writer) (err error) {
 		if issue, err = getIssue(ctx, w.Reader, issueID); err != nil {
 			return err
 		}
@@ -272,7 +273,7 @@ func (b *Board) PostVerdict(ctx context.Context, issueID int64, v NewVerdict) (I
 	}
 
 	var d IssueDetail
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		issue, err := getIssue(ctx, w.Reader, issueID)
 		if err != nil {
 			return err

@@ -231,7 +231,7 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 
 	p := Posted{Attachments: []Attachment{}}
 	changed := false
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		before, err := getIssue(ctx, w.Reader, issueID)
 		if err != nil {
 			return err

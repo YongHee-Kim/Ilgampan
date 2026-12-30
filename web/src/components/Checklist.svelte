@@ -17,7 +17,7 @@
 
 <ol class="divide-y divide-line rounded-md border border-line" aria-label="Checklist">
   {#each items as item (item.id)}
-    <li class="flex flex-wrap gap-x-3 px-3 py-1.5">
+    <li class="flex flex-wrap gap-x-3 px-3 py-2.5">
       <span class={["w-22 shrink-0 font-medium", TONE[item.mark]]}>
         {#if item.mark}<ChecklistMark mark={item.mark} />{/if}
         {TEXT[item.mark]}

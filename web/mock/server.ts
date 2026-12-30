@@ -1,6 +1,6 @@
 // HTTP layer for the mock board: routing, JSON, multipart, ranges and SSE.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { BoardEvent, Status } from "../src/lib/types.ts";
+import type { BoardEvent, Health, Status } from "../src/lib/types.ts";
 import { landscape, seededStore, strikes } from "./seed.ts";
 import { HttpError, MAX_UPLOAD_BYTES, type MockStore } from "./store.ts";
 
@@ -29,6 +29,8 @@ export function createMockHandler(): MockHandler {
     const id = Number(/\/(\d+)(?=\/|$)/.exec(path)?.[1]);
 
     switch (route) {
+      case "GET /api/health":
+        return json(res, 200, { status: "ok", max_file_bytes: MAX_UPLOAD_BYTES } satisfies Health);
       case "GET /api/projects":
         return json(res, 200, store.listProjects());
       case "POST /api/projects":
@@ -146,7 +148,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
     if (size <= limit) chunks.push(chunk);
     else chunks.length = 0;
   }
-  if (size > limit) throw new HttpError(413, "The file is too large. The limit is 100 MB.");
+  if (size > limit) throw new HttpError(413, "The file is larger than the limit of 100 MB.");
   return Buffer.concat(chunks);
 }
 

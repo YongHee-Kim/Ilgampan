@@ -24,9 +24,12 @@ var builtPage = fstest.MapFS{
 	},
 }
 
-// newTestHandler adds two routes in the way later tasks do.
+// newTestHandler adds a few routes in the way later tasks do.
 func newTestHandler(page fstest.MapFS) http.Handler {
 	return New(Config{Port: testPort, Page: page, Events: events.NewHub()}, func(mux *http.ServeMux) {
+		mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		})
 		mux.HandleFunc("POST /api/things", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusCreated, map[string]int{"id": 1})
 		})
@@ -89,7 +92,7 @@ func TestHostCheck(t *testing.T) {
 func TestDefaultHTTPPortMayBeLeftOut(t *testing.T) {
 	h := New(Config{Port: 80, Page: builtPage, Events: events.NewHub()})
 	for host, want := range map[string]int{"localhost": 200, "127.0.0.1:80": 200, "evil.example": 403} {
-		if w := request(h, "GET", "/api/health", host); w.Code != want {
+		if w := request(h, "GET", "/", host); w.Code != want {
 			t.Errorf("Host %q: status %d, want %d", host, w.Code, want)
 		}
 	}

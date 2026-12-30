@@ -351,7 +351,7 @@ export class MockStore {
     const set = file.set?.trim() ?? "";
     const version = file.version?.trim() ?? "";
     if (!set !== !version) throw new HttpError(400, "Give both a set and a version, or neither.");
-    if (file.data.length > MAX_UPLOAD_BYTES) throw new HttpError(413, "The file is too large. The limit is 100 MB.");
+    if (file.data.length > MAX_UPLOAD_BYTES) throw new HttpError(413, "The file is larger than the limit of 100 MB.");
     const ext = /\.[^./\\]+$/.exec(file.filename)?.[0].toLowerCase() ?? "";
     const [mediaType, mimeType] = MIME[ext] ?? ["other", "application/octet-stream"];
     const id = ++this.lastId.file;

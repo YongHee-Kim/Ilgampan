@@ -80,6 +80,7 @@ func (s sourceReader) Read(p []byte) (int, error) {
 // fails. Otherwise the caller must discard the file; that does nothing once the
 // file has been moved into place.
 func (b *Board) stage(ctx context.Context, src io.Reader) (temp string, size int64, err error) {
+	defer func() { err = b.inDataFolder(err) }()
 	temp = "upload-" + rand.Text() + ".tmp"
 	f, err := b.media.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -102,6 +103,9 @@ func (b *Board) stage(ctx context.Context, src io.Reader) (temp string, size int
 	}
 	return temp, size, nil
 }
+
+// MaxFileBytes is the largest size of one file.
+func (b *Board) MaxFileBytes() int64 { return b.maxBytes }
 
 func (b *Board) tooLarge(what string) error {
 	limit := fmt.Sprintf("%d bytes", b.maxBytes)
@@ -165,7 +169,7 @@ func (b *Board) updateWithFiles(ctx context.Context, fn func(*filingTx) error) e
 	b.filing.Lock()
 	defer b.filing.Unlock()
 	t := &filingTx{b: b}
-	err := b.db.Update(ctx, func(w *db.Writer) error {
+	err := b.update(ctx, func(w *db.Writer) error {
 		t.Writer = w
 		return fn(t)
 	})

@@ -10,12 +10,17 @@ import (
 )
 
 // BoardRoutes returns the routes function for [New] that serves the board:
-// projects, issues, comments, verdicts, uploads and media. The handlers only
+// health, projects, issues, comments, verdicts, uploads and media. The handlers only
 // translate; every rule is in the board, which records these writes as the
 // user's.
 func BoardRoutes(b *board.Board) func(*http.ServeMux) {
 	s := &service{b}
 	return func(mux *http.ServeMux) {
+		// The page reads the limit, so that it can refuse a larger file before
+		// sending it. The board checks every file itself as well.
+		mux.HandleFunc("GET /api/health", answer(http.StatusOK, func(*http.Request) (any, error) {
+			return health{"ok", b.MaxFileBytes()}, nil
+		}))
 		mux.HandleFunc("GET /api/projects", answer(http.StatusOK, s.listProjects))
 		mux.HandleFunc("POST /api/projects", answer(http.StatusCreated, s.createProject))
 		mux.HandleFunc("DELETE /api/projects/{id}", answer(http.StatusNoContent, s.deleteProject))
