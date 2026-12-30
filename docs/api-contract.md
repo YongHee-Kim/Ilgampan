@@ -33,7 +33,7 @@ interface Label {
 }
 
 interface IssueSummary {
-  id: number; project_id: number; project_slug: string;
+  id: number; number: number; project_id: number; project_slug: string;
   author: Author; agent_name: string;
   title: string; status: Status; labels: IssueLabel[]; assignee: Assignee; repo_ref: string;
   created_at: string; updated_at: string;
@@ -47,7 +47,7 @@ interface IssueDetail extends IssueSummary {
   comments: Comment[];        // Oldest first
   attachments: Attachment[];  // By id, without drafts
   events: IssueEvent[];       // Oldest first
-  mentioned_in: IssueRef[];   // Other issues that mention this one as #42
+  mentioned_in: IssueRef[];   // Other issues in the same project that mention this one as #42
 }
 
 interface IssueEvent {
@@ -56,7 +56,8 @@ interface IssueEvent {
 }
 
 interface IssueRef {
-  id: number; title: string; status: Status; project_slug: string;
+  id: number; project_id: number; number: number;
+  title: string; status: Status; project_slug: string;
   labels: IssueLabel[]; author: Author; agent_name: string; created_at: string;
   excerpt: string;            // Start of the description as plain text, up to 160 characters
 }
@@ -105,14 +106,15 @@ interface WebPlayer {
 | `GET /api/issues` | `project_id?`, `status?`, `assignee?`, `label?`, `q?` | `IssueSummary[]`, latest `updated_at` first |
 | `POST /api/issues` | `{project_id, title, body?, labels?, assignee?, repo_ref?}` | `IssueDetail` |
 | `POST /api/issues` as a form | `issue` (the JSON above), then any number of `file` | `IssueDetail`. See below |
-| `GET /api/issues/{id}` | | `IssueDetail` |
+| `GET /api/issues/{project}/{number}` | | `IssueDetail` |
+| `GET /api/issues/{id}` | | `IssueDetail` (by internal `id`) |
 | `PATCH /api/issues/{id}` | Any of `{title, status, labels, assignee, repo_ref, body, attachment_ids, expected_body}` | `IssueDetail` |
 | `DELETE /api/issues/{id}` | | 204. Its files are removed from the disk |
 | `POST /api/issues/{id}/comments` | `{body, attachment_ids?}` | `Comment` |
 | `PATCH /api/comments/{id}` | `{body, attachment_ids?}` | `Comment`. 400 for an agent's comment or a verdict |
 | `POST /api/issues/{id}/verdict` | See below | `IssueDetail` |
 | `POST /api/issues/{id}/attachments` | Multipart: `file`, `draft?` (`1`), `set?`, `version?` | `Attachment` |
-| `GET /api/refs` | `ids=1,2,3` (up to 100), or `q` and `project_id?` | `IssueRef[]` |
+| `GET /api/refs` | `project_id` and `numbers=1,2,3` (up to 100), or `q` and `project_id?` | `IssueRef[]` |
 | `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
 | `GET /api/players` | | `WebPlayer[]` |
 | `GET /api/events` | | SSE stream |
@@ -126,8 +128,9 @@ interface WebPlayer {
 * An empty `assignee` query parameter on `GET /api/issues` means no filter (so unassigned issues are not filtered via the server). On `POST /api/issues`, omitting `assignee` defaults to `"agent"`; sending `""` leaves it unassigned.
 * On multipart `POST /api/issues`, `issue` must come first. `upload:1` in links or pictures is replaced with the first file's media URL; if anything fails, neither the issue nor any file is kept. In a plain JSON `POST /api/issues`, `upload:N` stays as written.
 * `PATCH /api/comments/{id}` requires `body` (even when only adding `attachment_ids`) so adding a file can't accidentally erase comment text.
-* `GET /api/refs?ids=` leaves out issues that don't exist and refuses more than 100 ids. `GET /api/refs?q=` returns up to 8 matches (numbers starting with `q`, then titles containing it, `project_id` first); an empty `q` returns the newest issues.
-* `mentioned_in` lists issues whose description or comments mention this issue as `#42` (excluding code).
+* Issues are numbered `1, 2, 3, ...` per project (`number`), and numbers are never reused. `GET /api/issues/{id}` and mutation routes (`PATCH`/`DELETE /api/issues/{id}`, comments, verdicts, attachments) still take the internal `id`.
+* `GET /api/refs?project_id=P&numbers=1,2,3` leaves out numbers that don't exist, returns 404 for an unknown project, returns 400 if `ids` is passed or `project_id` is missing, and refuses more than 100 numbers. `GET /api/refs?q=` returns up to 8 matches (numbers starting with `q`, then titles containing it, `project_id` first; an unknown `project_id` returns `[]`); an empty `q` returns the newest issues.
+* `mentioned_in` lists issues in the same project whose description or comments mention this issue as `#42` (excluding code).
 * The page reads `max_file_bytes` before each upload and refuses a larger file itself, in the server's words.
 * `q` searches titles and bodies.
 * Labels are trimmed, lowercased and without duplicates.
@@ -157,12 +160,12 @@ interface WebPlayer {
 
 ```text
 event: comment.created
-data: {"project_id": 1, "issue_id": 42}
+data: {"project_id": 1, "project_slug": "audio", "issue_id": 42, "issue_number": 7, "kind": "review_request"}
 ```
 
 Draft uploads send no event. Project counts change with `issue.changed`, so refetch projects on that too.
 
-Events: `project.changed` (no `issue_id`, also sent when project labels change), `issue.changed`, `issue.deleted` (same shape as `issue.changed`), `comment.created` and `attachment.created`. `comment.created` also has `"kind"`, so the page can show a toast for `review_request`. Heartbeats are SSE comment lines. The client refetches after any event it cares about, and after reconnecting.
+Events: `project.changed` (only `project_id`; omits `project_slug`, `issue_id`, and `issue_number`; also sent when project labels change), `issue.changed`, `issue.deleted` (same shape as `issue.changed`), `comment.created` and `attachment.created`. `comment.created` also has `"kind"`, so the page can show a toast for `review_request`. Heartbeats are SSE comment lines. The client refetches after any event it cares about, and after reconnecting.
 
 ## Media Types
 
@@ -185,5 +188,5 @@ Events: `project.changed` (no `issue_id`, also sent when project labels change),
 
 Issue bodies and comments are GitHub-style Markdown. HTML is shown as text. Two additions, which the MCP tool descriptions should mention:
 
-* `#42` links to that issue.
+* `#42` links to issue 42 within the same project (`#/issues/{slug}/42`).
 * `![label](/api/media/108)` shows one of the board's own images. Images from other addresses become links, so reading a comment never contacts another server.

@@ -49,7 +49,7 @@ The board must be running when an agent uses it. Agents already know how to use 
 * **New issue:** click **New issue** to open the full page with a Markdown editor, **Write**/**Preview** tabs, formatting toolbar, inline picture paste/drop, file attachments, assignee (defaults to **GPT**), label picker, and a saved draft.
 * **Issue page:** assignee, labels, status, project, branch, **Mentioned in** links, and **Delete issue** sit in the right side column (below the title on narrow screens). The description uses the same box as comments and supports ticking task-list checkboxes directly.
 * **Comments & history:** **Close issue** / **Reopen** sits beside **Comment** and posts any written text first. Your own non-verdict comments can be edited (marked *edited*). Every comment has **Copy link** and **Quote reply**. Changes to status, title, assignee, and labels appear as compact lines in the timeline.
-* **Issue references:** type `#` in any editor for issue suggestions. Hovering or focusing `#42` shows a preview card; a reference alone in a list item expands to show its status and title.
+* **Issue references:** issues are numbered separately in each project (`1, 2, 3, ...`, never reused). Type `#` in any editor for issue suggestions. Hovering or focusing `#42` shows a preview card for issue 42 in the same project; a reference alone in a list item expands to show its status and title.
 
 ## Review
 
