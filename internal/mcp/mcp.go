@@ -113,20 +113,26 @@ func textResult(text string, isError bool) *sdk.CallToolResult {
 type tools struct{ b *board.Board }
 
 type listInput struct {
-	Project string    `json:"project"`
-	Status  db.Status `json:"status"`
-	Inbox   bool      `json:"inbox"`
-	Limit   *int      `json:"limit"`
+	Project  string    `json:"project"`
+	Status   db.Status `json:"status"`
+	Assignee string    `json:"assignee"`
+	Inbox    bool      `json:"inbox"`
+	Limit    *int      `json:"limit"`
 }
 
 var listSchema = object(nil, properties{
-	"project": text("Project slug"),
-	"status":  oneOf("", "open", "in_progress", "review", "closed"),
-	"inbox":   {Type: "boolean", Description: "Only issues waiting on an agent"},
-	"limit":   {Type: "integer", Description: "1-100, default 20"},
+	"project":  text("Project slug"),
+	"status":   oneOf("", "open", "in_progress", "review", "closed"),
+	"assignee": oneOf("", "user", "agent"),
+	"inbox":    {Type: "boolean", Description: "Only issues waiting on an agent"},
+	"limit":    {Type: "integer", Description: "1-100, default 20"},
 })
 
 func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
+	assignee, err := parseAssignee(in.Assignee)
+	if err != nil {
+		return "", err
+	}
 	limit := board.AgentListLimit
 	if in.Limit != nil {
 		if *in.Limit < 1 {
@@ -135,7 +141,7 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 		limit = min(*in.Limit, maxListLimit)
 	}
 	// One extra shows whether there are more.
-	issues, err := t.b.Issues(ctx, board.IssueFilter{Project: in.Project, Status: in.Status, Inbox: in.Inbox, Limit: limit + 1})
+	issues, err := t.b.Issues(ctx, board.IssueFilter{Project: in.Project, Status: in.Status, Assignee: assignee, Inbox: in.Inbox, Limit: limit + 1})
 	if err != nil {
 		return "", err
 	}
@@ -198,6 +204,7 @@ type createInput struct {
 	Title     string   `json:"title"`
 	Body      string   `json:"body"`
 	Labels    []string `json:"labels"`
+	Assignee  string   `json:"assignee"`
 	RepoRef   string   `json:"repo_ref"`
 	AgentName string   `json:"agent_name"`
 }
@@ -209,14 +216,19 @@ var createSchema = object([]string{"project", "title"}, properties{
 	"title":      text(""),
 	"body":       text(""),
 	"labels":     list("", text("")),
+	"assignee":   oneOf("Leave out for nobody", "user", "agent"),
 	"repo_ref":   text("Such as engine@feat/mixer"),
 	"agent_name": agentName,
 })
 
 func (t tools) createIssue(ctx context.Context, in createInput) (string, error) {
+	assignee, err := parseAssignee(in.Assignee)
+	if err != nil {
+		return "", err
+	}
 	d, err := t.b.AgentCreateIssue(ctx, board.AgentIssue{
 		AgentName: in.AgentName, Project: in.Project, Title: in.Title,
-		Body: in.Body, Labels: in.Labels, RepoRef: in.RepoRef,
+		Body: in.Body, Labels: in.Labels, Assignee: assignee, RepoRef: in.RepoRef,
 	})
 	if err != nil {
 		return "", err
@@ -281,6 +293,8 @@ type replyInput struct {
 	IssueID   int64     `json:"issue_id"`
 	Body      string    `json:"body"`
 	Status    db.Status `json:"status"`
+	Labels    *[]string `json:"labels"`
+	Assignee  *string   `json:"assignee"`
 	AgentName string    `json:"agent_name"`
 }
 
@@ -288,15 +302,38 @@ var replySchema = object([]string{"issue_id", "body"}, properties{
 	"issue_id":   {Type: "integer"},
 	"body":       text(""),
 	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "closed"),
+	"labels":     list("Replaces all labels; leave out to keep them", text("")),
+	"assignee":   oneOf("Leave out to keep it; empty clears it", "", "user", "agent"),
 	"agent_name": agentName,
 })
 
 func (t tools) replyIssue(ctx context.Context, in replyInput) (string, error) {
-	p, err := t.b.AgentReply(ctx, in.IssueID, board.AgentReply{AgentName: in.AgentName, Body: in.Body, Status: in.Status})
+	reply := board.AgentReply{AgentName: in.AgentName, Body: in.Body, Status: in.Status, Labels: in.Labels}
+	if in.Assignee != nil {
+		a, err := parseAssignee(*in.Assignee)
+		if err != nil {
+			return "", err
+		}
+		reply.Assignee = &a
+	}
+	p, err := t.b.AgentReply(ctx, in.IssueID, reply)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Replied c%d to #%d [%s]", p.Comment.ID, p.Issue.ID, p.Issue.Status), nil
+}
+
+func parseAssignee(s string) (db.Assignee, error) {
+	switch s {
+	case "":
+		return db.AssigneeNobody, nil
+	case "user":
+		return db.AssigneeHuman, nil
+	case "agent":
+		return db.AssigneeAgent, nil
+	default:
+		return "", invalid("The assignee must be user or agent.")
+	}
 }
 
 func invalid(format string, args ...any) error {

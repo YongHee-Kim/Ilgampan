@@ -47,6 +47,12 @@ func openStream(t *testing.T, hub *events.Hub, heartbeat time.Duration) (*stream
 	srv.Start()
 	t.Cleanup(srv.Close)
 
+	return connect(t, srv), finished
+}
+
+// connect opens the event stream of a server.
+func connect(t *testing.T, srv *httptest.Server) *stream {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/events", nil)
@@ -59,7 +65,7 @@ func openStream(t *testing.T, hub *events.Hub, heartbeat time.Duration) (*stream
 	if got := s.next(); got != ": connected" {
 		t.Fatalf("first block %q", got)
 	}
-	return s, finished
+	return s
 }
 
 func waitFor(t *testing.T, done <-chan struct{}) {
@@ -78,13 +84,39 @@ func TestEventsAreDelivered(t *testing.T) {
 		t.Errorf("status %d, headers %v", s.StatusCode, s.Header)
 	}
 	hub.Publish(events.Event{Name: events.ProjectChanged, ProjectID: 1})
+	hub.Publish(events.Event{Name: events.IssueDeleted, ProjectID: 1, IssueID: 42})
 	hub.Publish(events.Event{Name: events.CommentCreated, ProjectID: 1, IssueID: 42, Kind: "review_request"})
 	for _, want := range []string{
 		"event: project.changed\ndata: {\"project_id\":1}",
+		"event: issue.deleted\ndata: {\"project_id\":1,\"issue_id\":42}",
 		"event: comment.created\ndata: {\"project_id\":1,\"issue_id\":42,\"kind\":\"review_request\"}",
 	} {
 		if got := s.next(); got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestChangesSendTheirEvents(t *testing.T) {
+	e := newEnv(t, testLimit)
+	e.issue()
+	e.json("POST", "/api/issues/1/comments", `{"body":"x"}`)
+	s := connect(t, e.srv)
+	const project, issue = "project.changed\ndata: {\"project_id\":1}", "data: {\"project_id\":1,\"issue_id\":1}"
+	for _, tc := range []struct{ method, path, body, want string }{
+		{"PATCH", "/api/projects/1", `{"name":"새 이름"}`, project},
+		{"POST", "/api/projects/1/labels", `{"name":"dsp","colour":"#123456"}`, project},
+		{"PATCH", "/api/labels/11", `{"colour":"#654321"}`, project},
+		{"DELETE", "/api/labels/11", "", project},
+		{"PATCH", "/api/comments/1", `{"body":"y"}`, "issue.changed\n" + issue},
+		{"PATCH", "/api/issues/1", `{"assignee":"human"}`, "issue.changed\n" + issue},
+		{"DELETE", "/api/issues/1", "", "issue.deleted\n" + issue},
+	} {
+		if r := e.json(tc.method, tc.path, tc.body); r.status >= 300 {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, r.status, r.body)
+		}
+		if got := s.next(); got != "event: "+tc.want {
+			t.Errorf("%s %s: got %q, want %q", tc.method, tc.path, got, tc.want)
 		}
 	}
 }

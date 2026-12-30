@@ -110,6 +110,14 @@ func (e *env) issue() IssueDetail {
 	return must[IssueDetail](e.t)(e.CreateIssue(e.t.Context(), NewIssue{ProjectID: projects[0].ID, Title: "Echo"}))
 }
 
+// edit is for the many updates that only set fields of the issue.
+func edit(u db.IssueUpdate) IssueEdit { return IssueEdit{IssueUpdate: u} }
+
+func (e *env) change(id int64, u db.IssueUpdate) IssueDetail {
+	e.t.Helper()
+	return must[IssueDetail](e.t)(e.UpdateIssue(e.t.Context(), id, edit(u)))
+}
+
 func (e *env) get(id int64) IssueDetail {
 	e.t.Helper()
 	return must[IssueDetail](e.t)(e.Issue(e.t.Context(), id, CommentRange{}))
@@ -162,10 +170,14 @@ func (e *env) file(name string, size int) string {
 
 // events returns the events since the last call, such as "comment.created note".
 func (e *env) events() []string {
+	e.t.Helper()
 	list := []string{}
 	for {
 		select {
-		case ev := <-e.sub.C:
+		case ev, ok := <-e.sub.C:
+			if !ok {
+				e.t.Fatal("too many events since the last look, so the hub ended the subscription")
+			}
 			list = append(list, strings.TrimSpace(ev.Name+" "+ev.Kind))
 		default:
 			return list

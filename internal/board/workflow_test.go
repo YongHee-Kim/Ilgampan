@@ -17,7 +17,7 @@ func TestWorkflowTable(t *testing.T) {
 			if start == db.StatusReview {
 				e.review(id)
 			} else {
-				must[IssueDetail](t)(e.UpdateIssue(t.Context(), id, db.IssueUpdate{Status: &start}))
+				must[IssueDetail](t)(e.UpdateIssue(t.Context(), id, edit(db.IssueUpdate{Status: &start})))
 			}
 			return e, id
 		}
@@ -166,6 +166,6 @@ func TestConversationAmber(t *testing.T) {
 func TestUserClosesWithoutReview(t *testing.T) {
 	e := newEnv(t)
 	id := e.issue().ID
-	must[IssueDetail](t)(e.UpdateIssue(t.Context(), id, db.IssueUpdate{Status: new(db.StatusClosed)}))
+	must[IssueDetail](t)(e.UpdateIssue(t.Context(), id, edit(db.IssueUpdate{Status: new(db.StatusClosed)})))
 	e.step(id, db.StatusClosed, "")
 }

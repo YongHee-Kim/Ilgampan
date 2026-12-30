@@ -3,7 +3,11 @@ package board
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"iter"
+	"reflect"
+	"slices"
 
 	"ilgampan/internal/db"
 )
@@ -29,6 +33,41 @@ func (b *Board) CreateProject(ctx context.Context, n db.NewProject) (db.Project,
 	return p, nil
 }
 
+// UpdateProject changes the fields that are set in u. The slug always stays,
+// because agents' prompts use it.
+func (b *Board) UpdateProject(ctx context.Context, id int64, u db.ProjectUpdate) (db.Project, error) {
+	if u == (db.ProjectUpdate{}) {
+		return db.Project{}, invalid("There is nothing to change.")
+	}
+	c := checker{}
+	if u.Name != nil {
+		u.Name = new(*u.Name)
+		c.required(u.Name, "project name", maxName)
+	}
+	if u.RepoTag != nil {
+		u.RepoTag = new(*u.RepoTag)
+		c.line(u.RepoTag, "repo tag", maxName)
+	}
+	if c.err != nil {
+		return db.Project{}, c.err
+	}
+	var before, after db.Project
+	err := b.update(ctx, func(w *db.Writer) (err error) {
+		if before, err = getProject(ctx, w.Reader, id); err != nil {
+			return err
+		}
+		after, err = w.UpdateProject(ctx, id, u)
+		return err
+	})
+	if err != nil {
+		return db.Project{}, err
+	}
+	if after != before {
+		b.projectChanged(id)
+	}
+	return after, nil
+}
+
 // DeleteProject deletes a project with its issues and their files. A file that
 // is locked stays, and the next start moves it to the orphans folder.
 func (b *Board) DeleteProject(ctx context.Context, id int64) error {
@@ -39,18 +78,11 @@ func (b *Board) DeleteProject(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		ids, err := w.AttachmentIDs(ctx) // Drafts too
-		if err != nil {
-			return err
-		}
 		for _, i := range issues {
-			for _, attachmentID := range ids[i.ID] {
-				a, err := w.GetAttachment(ctx, attachmentID)
-				if err != nil {
-					return err
-				}
-				files = append(files, a)
-			}
+			issueIDs = append(issueIDs, i.ID)
+		}
+		if files, err = filesOf(ctx, w.Reader, issueIDs...); err != nil {
+			return err
 		}
 		issueIDs, err = w.DeleteProject(ctx, id)
 		return orNotFound(err, "There is no project %d.", id)
@@ -59,13 +91,60 @@ func (b *Board) DeleteProject(ctx context.Context, id int64) error {
 		return err
 	}
 	b.projectChanged(id)
+	b.removeFiles(files, issueIDs...)
+	return nil
+}
+
+// DeleteIssue deletes an issue with its comments and files. A file that is
+// locked stays, and the next start moves it to the orphans folder.
+func (b *Board) DeleteIssue(ctx context.Context, id int64) error {
+	var issue db.Issue
+	var files []db.Attachment
+	err := b.update(ctx, func(w *db.Writer) (err error) {
+		if issue, err = getIssue(ctx, w.Reader, id); err != nil {
+			return err
+		}
+		if files, err = filesOf(ctx, w.Reader, id); err != nil {
+			return err
+		}
+		return w.DeleteIssue(ctx, id)
+	})
+	if err != nil {
+		return err
+	}
+	b.issueDeleted(issue.IssueSummary)
+	b.removeFiles(files, id)
+	return nil
+}
+
+// filesOf returns every attachment of the issues, drafts too.
+func filesOf(ctx context.Context, r *db.Reader, issueIDs ...int64) ([]db.Attachment, error) {
+	ids, err := r.AttachmentIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var files []db.Attachment
+	for _, issueID := range issueIDs {
+		for _, id := range ids[issueID] {
+			a, err := r.GetAttachment(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, a)
+		}
+	}
+	return files, nil
+}
+
+// removeFiles removes the files of deleted issues. Call it only after the rows
+// are gone for good. A file that isn't in the list is left alone.
+func (b *Board) removeFiles(files []db.Attachment, issueIDs ...int64) {
 	for _, a := range files {
 		b.discard(storedPath(a))
 	}
-	for _, issueID := range issueIDs {
-		b.removeIfEmpty(folderName(issueID))
+	for _, id := range issueIDs {
+		b.removeIfEmpty(folderName(id))
 	}
-	return nil
 }
 
 // NewIssue holds the values for [Board.CreateIssue].
@@ -73,43 +152,112 @@ type NewIssue struct {
 	ProjectID int64
 	Title     string
 	Body      string
-	Labels    []string
+	Labels    []string // Names that the project has
+	Assignee  db.Assignee
 	RepoRef   string
+
+	// Files is optional. They become the files of the description, where
+	// upload:1 as the address of a link or picture stands for the first one. Each
+	// file is read to its end before the next one is asked for. An error from
+	// here ends the call.
+	Files iter.Seq2[NewFile, error]
 }
 
-// CreateIssue adds an issue written by the user.
+// NewFile is a file for [NewIssue]. The size limit applies to what is read.
+type NewFile struct {
+	Filename string // The original name. Any folders in it are ignored.
+	Content  io.Reader
+}
+
+// CreateIssue adds an issue written by the user, with its files. If anything
+// fails, there is neither an issue nor a file.
 func (b *Board) CreateIssue(ctx context.Context, n NewIssue) (IssueDetail, error) {
 	return b.createIssue(ctx, db.NewIssue{
 		ProjectID: n.ProjectID, Author: db.AuthorHuman,
-		Title: n.Title, Body: n.Body, Labels: n.Labels, RepoRef: n.RepoRef,
+		Title: n.Title, Body: n.Body, Labels: n.Labels, Assignee: n.Assignee, RepoRef: n.RepoRef,
 	}, func(r *db.Reader) (db.Project, error) {
-		p, err := r.GetProject(ctx, n.ProjectID)
-		return p, orNotFound(err, "There is no project %d.", n.ProjectID)
-	})
+		return getProject(ctx, r, n.ProjectID)
+	}, n.Files)
 }
 
-func (b *Board) createIssue(ctx context.Context, n db.NewIssue, project func(*db.Reader) (db.Project, error)) (IssueDetail, error) {
+func (b *Board) createIssue(ctx context.Context, n db.NewIssue, project func(*db.Reader) (db.Project, error), files iter.Seq2[NewFile, error]) (IssueDetail, error) {
 	c := checker{}
 	c.line(&n.AgentName, "agent name", maxAgentName)
 	c.required(&n.Title, "title", maxTitle)
 	c.prose(&n.Body, "body", maxBody)
 	c.line(&n.RepoRef, "repo ref", maxRef)
+	c.assignee(n.Assignee)
 	n.Labels = c.labels(n.Labels)
 	if c.err != nil {
 		return IssueDetail{}, c.err
 	}
-	var d IssueDetail
-	err := b.update(ctx, func(w *db.Writer) error {
-		p, err := project(w.Reader)
+	check := func(r *db.Reader) error {
+		p, err := project(r)
 		if err != nil {
 			return err
 		}
 		n.ProjectID = p.ID
-		i, err := w.CreateIssue(ctx, n)
+		return knowsLabels(ctx, r, p.ID, n.Labels)
+	}
+
+	var staged []stagedFile
+	defer func() {
+		for _, f := range staged {
+			b.discard(f.temp)
+		}
+	}()
+	if files != nil {
+		// Don't receive large files only to refuse them.
+		if err := b.db.View(ctx, check); err != nil {
+			return IssueDetail{}, err
+		}
+		for file, err := range files {
+			if err != nil {
+				return IssueDetail{}, err
+			}
+			c.count(len(staged)+1, "files", maxAttachments)
+			f := stagedFile{}
+			f.filename, f.ext = c.filename(file.Filename)
+			if c.err != nil {
+				return IssueDetail{}, c.err
+			}
+			if f.temp, f.size, err = b.receive(ctx, file.Content); err != nil {
+				return IssueDetail{}, err
+			}
+			staged = append(staged, f)
+		}
+	}
+
+	var d IssueDetail
+	err := b.updateWithFiles(ctx, func(t *filingTx) error {
+		if err := check(t.Reader); err != nil {
+			return err
+		}
+		i, err := t.CreateIssue(ctx, n)
 		if err != nil {
 			return err
 		}
-		d, err = b.readIssue(ctx, w.Reader, i.ID, CommentRange{})
+		if files != nil {
+			urls := make([]string, len(staged))
+			for j, f := range staged {
+				a, err := t.store(ctx, f, i.ID, nil, false)
+				if err != nil {
+					return err
+				}
+				urls[j] = fmt.Sprintf("/api/media/%d", a.ID)
+			}
+			c := checker{}
+			body := c.uploads(n.Body, urls)
+			c.length(body, "body", maxBody)
+			if c.err != nil {
+				return c.err
+			}
+			by := db.Actor{Author: n.Author, AgentName: n.AgentName}
+			if _, err := t.UpdateIssue(ctx, by, i.ID, db.IssueUpdate{Body: &body}); err != nil {
+				return err
+			}
+		}
+		d, err = b.readIssue(ctx, t.Reader, i.ID, CommentRange{})
 		return err
 	})
 	if err != nil {
@@ -119,10 +267,17 @@ func (b *Board) createIssue(ctx context.Context, n db.NewIssue, project func(*db
 	return d, nil
 }
 
+// IssueEdit holds the changes for [Board.UpdateIssue].
+type IssueEdit struct {
+	db.IssueUpdate
+	ExpectedBody  *string // Optional. Another description than this is a conflict.
+	AttachmentIDs []int64 // Drafts on the issue that become files of its description
+}
+
 // UpdateIssue changes the fields that are set in u. The user may set any status
 // except review, which only a new review can start.
-func (b *Board) UpdateIssue(ctx context.Context, id int64, u db.IssueUpdate) (IssueDetail, error) {
-	if u == (db.IssueUpdate{}) {
+func (b *Board) UpdateIssue(ctx context.Context, id int64, u IssueEdit) (IssueDetail, error) {
+	if u.IssueUpdate == (db.IssueUpdate{}) && len(u.AttachmentIDs) == 0 {
 		return IssueDetail{}, invalid("There is nothing to change.")
 	}
 	// Tidy copies, so that the caller's values stay as they are.
@@ -137,6 +292,9 @@ func (b *Board) UpdateIssue(ctx context.Context, id int64, u db.IssueUpdate) (Is
 	if u.Labels != nil {
 		u.Labels = new(c.labels(*u.Labels))
 	}
+	if u.Assignee != nil {
+		c.assignee(*u.Assignee)
+	}
 	if u.RepoRef != nil {
 		u.RepoRef = new(*u.RepoRef)
 		c.line(u.RepoRef, "repo ref", maxRef)
@@ -145,28 +303,44 @@ func (b *Board) UpdateIssue(ctx context.Context, id int64, u db.IssueUpdate) (Is
 		u.Body = new(*u.Body)
 		c.prose(u.Body, "body", maxBody)
 	}
+	c.count(len(u.AttachmentIDs), "attachments", maxAttachments)
 	if c.err != nil {
 		return IssueDetail{}, c.err
 	}
 	var d IssueDetail
+	changed := false
 	err := b.update(ctx, func(w *db.Writer) error {
 		issue, err := getIssue(ctx, w.Reader, id)
 		if err != nil {
 			return err
 		}
+		if u.ExpectedBody != nil && *u.ExpectedBody != issue.Body {
+			return problem(KindConflict, nil, "The description has changed since you read it. Look at the new one before you change it.")
+		}
 		if u.Status != nil && *u.Status == db.StatusReview && issue.Status != db.StatusReview {
 			return invalid("Only an agent can start a review, by posting one.")
 		}
-		if _, err := w.UpdateIssue(ctx, id, u); err != nil {
+		if u.Labels != nil {
+			if err := knowsLabels(ctx, w.Reader, issue.ProjectID, *u.Labels); err != nil {
+				return err
+			}
+		}
+		if err := draftProblem(w.ClaimDraftsForBody(ctx, id, u.AttachmentIDs)); err != nil {
+			return err
+		}
+		if _, err := w.UpdateIssue(ctx, user, id, u.IssueUpdate); err != nil {
 			return err
 		}
 		d, err = b.readIssue(ctx, w.Reader, id, CommentRange{})
+		changed = !reflect.DeepEqual(d.Issue, issue)
 		return err
 	})
 	if err != nil {
 		return IssueDetail{}, err
 	}
-	b.issueChanged(d.IssueSummary)
+	if changed {
+		b.issueChanged(d.IssueSummary)
+	}
 	return d, nil
 }
 
@@ -207,8 +381,65 @@ func (b *Board) AddNote(ctx context.Context, issueID int64, n NewNote) (db.Comme
 	return comment, nil
 }
 
+// EditNote replaces the text of the user's own comment and adds files to it. The
+// issue's place in the inbox stays. A verdict can't be edited, because agents may
+// have acted on it.
+func (b *Board) EditNote(ctx context.Context, id int64, n NewNote) (db.Comment, error) {
+	c := checker{}
+	c.prose(&n.Body, "comment", maxBody)
+	c.count(len(n.AttachmentIDs), "attachments", maxAttachments)
+	if c.err != nil {
+		return db.Comment{}, c.err
+	}
+	var issue db.Issue
+	var comment db.Comment
+	changed := false
+	err := b.update(ctx, func(w *db.Writer) (err error) {
+		if comment, err = w.GetComment(ctx, id); err != nil {
+			return orNotFound(err, "There is no comment %d.", id)
+		}
+		if comment.Author != db.AuthorHuman {
+			return invalid("Only your own comments can be edited, not an agent's.")
+		}
+		if comment.Verdict != db.VerdictNone {
+			return invalid("A verdict can't be edited. Add a comment instead.")
+		}
+		if issue, err = getIssue(ctx, w.Reader, comment.IssueID); err != nil {
+			return err
+		}
+		if err := claimDrafts(ctx, w, id, n.AttachmentIDs); err != nil {
+			return err
+		}
+		if n.Body == "" {
+			files, err := w.ListAttachments(ctx, comment.IssueID)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(files, func(a db.Attachment) bool { return a.CommentID != nil && *a.CommentID == id }) {
+				return invalid("Write something or attach a file.")
+			}
+		}
+		if changed = n.Body != comment.Body || len(n.AttachmentIDs) > 0; !changed {
+			return nil
+		}
+		comment, err = w.EditComment(ctx, id, n.Body)
+		return err
+	})
+	if err != nil {
+		return db.Comment{}, err
+	}
+	if changed {
+		b.issueChanged(issue.IssueSummary)
+	}
+	return comment, nil
+}
+
 func claimDrafts(ctx context.Context, w *db.Writer, commentID int64, ids []int64) error {
-	err := w.ClaimDrafts(ctx, commentID, ids)
+	return draftProblem(w.ClaimDrafts(ctx, commentID, ids))
+}
+
+// draftProblem explains why drafts couldn't be claimed.
+func draftProblem(err error) error {
 	switch {
 	case errors.Is(err, db.ErrNotDraft):
 		return problem(KindInvalid, err, "An attachment isn't a draft on this issue. It may have been posted already, or removed after 24 hours. Attach the file again.")
@@ -308,7 +539,7 @@ func (b *Board) PostVerdict(ctx context.Context, issueID int64, v NewVerdict) (I
 		if err := claimDrafts(ctx, w, comment.ID, v.AttachmentIDs); err != nil {
 			return err
 		}
-		if _, err := w.UpdateIssue(ctx, issueID, db.IssueUpdate{Status: &status}); err != nil {
+		if _, err := w.UpdateIssue(ctx, user, issueID, db.IssueUpdate{Status: &status}); err != nil {
 			return err
 		}
 		d, err = b.readIssue(ctx, w.Reader, issueID, CommentRange{})
@@ -347,10 +578,7 @@ func (b *Board) Upload(ctx context.Context, issueID int64, u Upload, content io.
 	}
 
 	var err error
-	f.temp, f.size, err = b.stage(ctx, content)
-	if _, ok := errors.AsType[readError](err); ok {
-		return Attachment{}, problem(KindInvalid, err, "The upload stopped before the whole file arrived. Try again.")
-	}
+	f.temp, f.size, err = b.receive(ctx, content)
 	if err != nil {
 		return Attachment{}, err
 	}
@@ -377,6 +605,15 @@ func (b *Board) Upload(ctx context.Context, issueID int64, u Upload, content io.
 		b.attachmentCreated(issue.IssueSummary)
 	}
 	return a, nil
+}
+
+// receive is stage for a file that the user sends.
+func (b *Board) receive(ctx context.Context, content io.Reader) (temp string, size int64, err error) {
+	temp, size, err = b.stage(ctx, content)
+	if _, ok := errors.AsType[readError](err); ok {
+		err = problem(KindInvalid, err, "The upload stopped before the whole file arrived. Try again.")
+	}
+	return temp, size, err
 }
 
 // checkBodyVersion refuses a second file with the same set and version on the

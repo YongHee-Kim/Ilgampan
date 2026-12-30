@@ -39,7 +39,7 @@ func (r *Reader) GetProjectBySlug(ctx context.Context, slug string) (Project, er
 	return p, wrap(err, "project %q", slug)
 }
 
-// CreateProject adds a project. It returns [ErrConflict] if the slug is in use.
+// CreateProject adds a project with the default labels. It returns [ErrConflict] if the slug is in use.
 func (w *Writer) CreateProject(ctx context.Context, n NewProject) (Project, error) {
 	var p Project
 	err := w.atomic(ctx, func(w *Writer) error {
@@ -49,6 +49,28 @@ func (w *Writer) CreateProject(ctx context.Context, n NewProject) (Project, erro
 			n.Slug, n.Name, n.RepoTag, formatTime(w.now())))
 		if err != nil {
 			return wrap(err, "create project %q", n.Slug)
+		}
+		for _, l := range defaultLabels {
+			if _, err := w.CreateLabel(ctx, id, l); err != nil {
+				return err
+			}
+		}
+		p, err = w.GetProject(ctx, id)
+		return err
+	})
+	return p, err
+}
+
+// UpdateProject changes the fields set in u and returns the result, or
+// [ErrNotFound].
+func (w *Writer) UpdateProject(ctx context.Context, id int64, u ProjectUpdate) (Project, error) {
+	var p Project
+	err := w.atomic(ctx, func(w *Writer) error {
+		res, err := w.q.ExecContext(ctx, `
+			UPDATE projects SET name = COALESCE(?, name), repo_tag = COALESCE(?, repo_tag)
+			WHERE id = ?`, u.Name, u.RepoTag, id)
+		if err := mustAffect(res, err, "update project %d", id); err != nil {
+			return err
 		}
 		p, err = w.GetProject(ctx, id)
 		return err

@@ -168,6 +168,10 @@ func (b *Board) issueChanged(i db.IssueSummary) {
 	b.events.Publish(events.Event{Name: events.IssueChanged, ProjectID: i.ProjectID, IssueID: i.ID})
 }
 
+func (b *Board) issueDeleted(i db.IssueSummary) {
+	b.events.Publish(events.Event{Name: events.IssueDeleted, ProjectID: i.ProjectID, IssueID: i.ID})
+}
+
 func (b *Board) commentCreated(i db.IssueSummary, kind db.CommentKind) {
 	b.events.Publish(events.Event{Name: events.CommentCreated, ProjectID: i.ProjectID, IssueID: i.ID, Kind: string(kind)})
 }

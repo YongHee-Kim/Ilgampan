@@ -84,6 +84,8 @@ func TestIssueFields(t *testing.T) {
 	d, clock := openTest(t)
 	ctx := t.Context()
 	p := addProject(t, d, "p")
+	addLabels(t, d, p.ID, "audio", "dsp", "new")
+	label := func(name string) IssueLabel { return IssueLabel{Name: name, Colour: "#123456"} }
 	created := clock.Now()
 	is := must[Issue](t)(d.CreateIssue(ctx, NewIssue{
 		ProjectID: p.ID, Author: AuthorAgent, AgentName: "claude", Title: "T",
@@ -92,7 +94,7 @@ func TestIssueFields(t *testing.T) {
 	want := Issue{
 		IssueSummary: IssueSummary{
 			ID: is.ID, ProjectID: p.ID, ProjectSlug: "p", Author: AuthorAgent, AgentName: "claude",
-			Title: "T", Status: StatusOpen, Labels: []string{"audio", "dsp"}, RepoRef: "main",
+			Title: "T", Status: StatusOpen, Labels: []IssueLabel{label("audio"), label("dsp")}, RepoRef: "main",
 			CreatedAt: created, UpdatedAt: created,
 		},
 		Body: "B",
@@ -105,18 +107,18 @@ func TestIssueFields(t *testing.T) {
 	clock.Advance(time.Minute)
 	want.UpdatedAt = clock.Now()
 	want.Title = ""
-	is = must[Issue](t)(d.UpdateIssue(ctx, is.ID, IssueUpdate{Title: new("")}))
+	is = must[Issue](t)(d.UpdateIssue(ctx, user, is.ID, IssueUpdate{Title: new("")}))
 	if !reflect.DeepEqual(is, want) {
 		t.Errorf("after title\n%+v, want\n%+v", is, want)
 	}
-	want.Labels = []string{"new"}
-	is = must[Issue](t)(d.UpdateIssue(ctx, is.ID, IssueUpdate{Labels: &[]string{"new"}}))
+	want.Labels = []IssueLabel{label("new")}
+	is = must[Issue](t)(d.UpdateIssue(ctx, user, is.ID, IssueUpdate{Labels: &[]string{"new"}}))
 	if !reflect.DeepEqual(is, want) {
 		t.Errorf("after labels\n%+v, want\n%+v", is, want)
 	}
-	want.Status, want.RepoRef, want.Body, want.Labels = StatusReview, "dev", "C", []string{}
+	want.Status, want.RepoRef, want.Body, want.Labels = StatusReview, "dev", "C", []IssueLabel{}
 	want.WaitingOn = WaitingOnHuman
-	is = must[Issue](t)(d.UpdateIssue(ctx, is.ID, IssueUpdate{
+	is = must[Issue](t)(d.UpdateIssue(ctx, user, is.ID, IssueUpdate{
 		Status: new(StatusReview), RepoRef: new("dev"), Body: new("C"), Labels: new([]string(nil)),
 	}))
 	if !reflect.DeepEqual(is, want) {
@@ -125,14 +127,14 @@ func TestIssueFields(t *testing.T) {
 
 	// An empty update changes nothing, not even the time.
 	clock.Advance(time.Minute)
-	if got := must[Issue](t)(d.UpdateIssue(ctx, is.ID, IssueUpdate{})); !reflect.DeepEqual(got, want) {
+	if got := must[Issue](t)(d.UpdateIssue(ctx, user, is.ID, IssueUpdate{})); !reflect.DeepEqual(got, want) {
 		t.Errorf("after an empty update\n%+v, want\n%+v", got, want)
 	}
 
 	if _, err := d.CreateIssue(ctx, NewIssue{ProjectID: 99, Author: AuthorHuman, Title: "x"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown project: %v, want ErrNotFound", err)
 	}
-	if _, err := d.UpdateIssue(ctx, 99, IssueUpdate{Title: new("x")}); !errors.Is(err, ErrNotFound) {
+	if _, err := d.UpdateIssue(ctx, user, 99, IssueUpdate{Title: new("x")}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update of unknown issue: %v, want ErrNotFound", err)
 	}
 	if _, err := d.GetIssue(ctx, 99); !errors.Is(err, ErrNotFound) {
@@ -184,13 +186,15 @@ func TestListIssueFilters(t *testing.T) {
 	ctx := t.Context()
 	p := addProject(t, d, "p")
 	q := addProject(t, d, "q")
+	addLabels(t, d, p.ID, "audio", "dsp", "shader")
+	addLabels(t, d, q.ID, "audio", "audio-old")
 	add := func(n NewIssue) int64 {
 		return must[Issue](t)(d.CreateIssue(ctx, n)).ID
 	}
 	a := add(NewIssue{ProjectID: p.ID, Author: AuthorHuman, Title: "Reverb 100%", Labels: []string{"audio", "dsp"}})
 	b := add(NewIssue{ProjectID: p.ID, Author: AuthorAgent, Title: "Blend", Body: "the reverb tail", Status: StatusReview, Labels: []string{"shader"}})
 	c := add(NewIssue{ProjectID: q.ID, Author: AuthorHuman, Title: "snake_case", Body: `C:\temp`, Labels: []string{"audio"}})
-	e := add(NewIssue{ProjectID: q.ID, Author: AuthorAgent, Title: "snakeXcase 1000", Status: StatusClosed, Labels: []string{"audio-old"}})
+	e := add(NewIssue{ProjectID: q.ID, Author: AuthorAgent, Title: "snakeXcase 1000", Status: StatusClosed, Labels: []string{"audio-old"}, Assignee: AssigneeHuman})
 
 	tests := []struct {
 		name string
@@ -202,6 +206,7 @@ func TestListIssueFilters(t *testing.T) {
 		{"unknown project", IssueFilter{ProjectID: 99}, []int64{}},
 		{"status", IssueFilter{Status: StatusReview}, []int64{b}},
 		{"label is exact", IssueFilter{Label: "audio"}, []int64{c, a}},
+		{"assignee", IssueFilter{Assignee: AssigneeHuman}, []int64{e}},
 		{"label is not a pattern", IssueFilter{Label: "audi%"}, []int64{}},
 		{"title or body, any case", IssueFilter{Query: "REVERB"}, []int64{b, a}},
 		{"percent", IssueFilter{Query: "100%"}, []int64{a}},
@@ -309,6 +314,52 @@ func TestInbox(t *testing.T) {
 		}, WaitingOnNobody},
 		{"closed without comments", AuthorHuman, func(t *testing.T, d *DB, id int64) {
 			setStatus(t, d, id, StatusClosed)
+		}, WaitingOnNobody},
+		{"assigned to the user", AuthorHuman, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeHuman)
+		}, WaitingOnNobody},
+		{"assigned to the user, who commented", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeHuman)
+			addComment(t, d, human(id))
+		}, WaitingOnNobody},
+		{"assigned to the user, who approved it", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeHuman)
+			addVerdict(t, d, id, addReview(t, d, id).ID, VerdictGreen)
+			setStatus(t, d, id, StatusClosed)
+		}, WaitingOnAgent},
+		{"assigned to the user, who commented after a verdict", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeHuman)
+			addVerdict(t, d, id, addReview(t, d, id).ID, VerdictRed)
+			addComment(t, d, human(id))
+		}, WaitingOnNobody},
+		{"handed over", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			addComment(t, d, agent(id))
+			assign(t, d, user, id, AssigneeAgent)
+		}, WaitingOnAgent},
+		{"handed over, then closed", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			setStatus(t, d, id, StatusClosed)
+		}, WaitingOnNobody},
+		{"handed over and answered", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			addComment(t, d, agent(id))
+		}, WaitingOnNobody},
+		{"handed over and reviewed", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			addReview(t, d, id)
+			setStatus(t, d, id, StatusReview)
+		}, WaitingOnHuman},
+		{"handed over, then taken back", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			assign(t, d, user, id, AssigneeNobody)
+		}, WaitingOnNobody},
+		{"handed over, answered, and assigned to an agent again", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			addComment(t, d, agent(id))
+			assign(t, d, user, id, AssigneeAgent) // No change
+		}, WaitingOnNobody},
+		{"assigned to an agent by an agent", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, Actor{AuthorAgent, "claude"}, id, AssigneeAgent)
 		}, WaitingOnNobody},
 	}
 	for _, tt := range tests {
@@ -560,7 +611,7 @@ func TestVerdictIsAtomic(t *testing.T) {
 			if err := w.AnswerChecklistItem(ctx, review.ID, review.Checklist[0].ID, MarkPass, ""); err != nil {
 				return err
 			}
-			if _, err := w.UpdateIssue(ctx, is.ID, IssueUpdate{Status: new(StatusClosed)}); err != nil {
+			if _, err := w.UpdateIssue(ctx, user, is.ID, IssueUpdate{Status: new(StatusClosed)}); err != nil {
 				return err
 			}
 			return w.ClaimDrafts(ctx, c.ID, attachments)

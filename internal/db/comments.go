@@ -3,13 +3,13 @@ package db
 import "context"
 
 const selectComments = `
-	SELECT id, issue_id, author, agent_name, kind, body, verdict, review_id, created_at
+	SELECT id, issue_id, author, agent_name, kind, body, verdict, review_id, created_at, edited_at
 	FROM comments`
 
 func scanComment(r row) (Comment, error) {
 	c := Comment{Checklist: []ChecklistItem{}}
 	err := r.Scan(&c.ID, &c.IssueID, &c.Author, &c.AgentName, &c.Kind, &c.Body,
-		&c.Verdict, &c.ReviewID, timeColumn{&c.CreatedAt})
+		&c.Verdict, &c.ReviewID, timeColumn{&c.CreatedAt}, optionalTime{&c.EditedAt})
 	return c, err
 }
 
@@ -71,7 +71,7 @@ func (r *Reader) loadChecklists(ctx context.Context, comments []Comment) error {
 		ORDER BY comment_id, position`, ids)
 	items, err := collect(rows, err, func(r row) (ChecklistItem, error) {
 		var it ChecklistItem
-		err := r.Scan(&it.ID, &it.CommentID, &it.Position, &it.Text, listColumn{&it.Sets}, &it.Mark, &it.Note)
+		err := r.Scan(&it.ID, &it.CommentID, &it.Position, &it.Text, listColumn[string]{&it.Sets}, &it.Mark, &it.Note)
 		return it, err
 	})
 	if err != nil {
@@ -98,7 +98,8 @@ func (r *Reader) LatestReview(ctx context.Context, issueID int64) (ReviewState, 
 }
 
 // AddComment adds a comment with its checklist and updates the issue's time. It
-// doesn't change the issue's status. It returns [ErrNotFound] if the issue or
+// doesn't change the issue's status. A comment by an agent also ends a hand-over
+// by the user. It returns [ErrNotFound] if the issue or
 // the review doesn't exist.
 func (w *Writer) AddComment(ctx context.Context, n NewComment) (Comment, error) {
 	if n.Kind == "" {
@@ -127,10 +128,46 @@ func (w *Writer) AddComment(ctx context.Context, n NewComment) (Comment, error) 
 		if err := w.touchIssue(ctx, n.IssueID); err != nil {
 			return err
 		}
+		if n.Author == AuthorAgent {
+			if _, err := w.q.ExecContext(ctx, `UPDATE issues SET handed_over = 0 WHERE id = ?`, n.IssueID); err != nil {
+				return wrap(err, "end the hand-over of issue %d", n.IssueID)
+			}
+		}
 		c, err = w.GetComment(ctx, id)
 		return err
 	})
 	return c, err
+}
+
+// EditComment replaces the text of a comment, marks it as edited and updates the
+// issue's time. It returns [ErrNotFound] if there is no such comment.
+func (w *Writer) EditComment(ctx context.Context, id int64, body string) (Comment, error) {
+	var c Comment
+	err := w.atomic(ctx, func(w *Writer) error {
+		res, err := w.q.ExecContext(ctx, `UPDATE comments SET body = ?, edited_at = ? WHERE id = ?`,
+			body, formatTime(w.now()), id)
+		if err := mustAffect(res, err, "edit comment %d", id); err != nil {
+			return err
+		}
+		if c, err = w.GetComment(ctx, id); err != nil {
+			return err
+		}
+		return w.touchIssue(ctx, c.IssueID)
+	})
+	return c, err
+}
+
+// EditedComments returns the ids of the comments up to lastID that were edited
+// after the newest of them was posted. An edit in the same second counts, as it
+// may have come later.
+func (r *Reader) EditedComments(ctx context.Context, issueID, lastID int64) ([]int64, error) {
+	rows, err := r.q.QueryContext(ctx, `
+		SELECT id FROM comments
+		WHERE issue_id = ?1 AND id <= ?2 AND edited_at <> '' AND edited_at >= (
+			SELECT created_at FROM comments WHERE issue_id = ?1 AND id <= ?2 ORDER BY id DESC LIMIT 1)
+		ORDER BY id`, issueID, lastID)
+	ids, err := collect(rows, err, scanID)
+	return ids, wrap(err, "list edited comments of issue %d", issueID)
 }
 
 // AnswerChecklistItem stores the user's mark and note on an item of the given

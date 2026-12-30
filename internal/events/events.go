@@ -7,6 +7,7 @@ import "sync"
 const (
 	ProjectChanged    = "project.changed"
 	IssueChanged      = "issue.changed"
+	IssueDeleted      = "issue.deleted"
 	CommentCreated    = "comment.created"
 	AttachmentCreated = "attachment.created"
 )

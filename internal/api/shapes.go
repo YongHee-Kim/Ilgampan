@@ -32,6 +32,21 @@ type counts struct {
 	Closed     int `json:"closed"`
 }
 
+type issueLabel struct {
+	Name        string `json:"name"`
+	Colour      string `json:"colour"`
+	Description string `json:"description"`
+}
+
+type label struct {
+	ID          int64  `json:"id"`
+	ProjectID   int64  `json:"project_id"`
+	Name        string `json:"name"`
+	Colour      string `json:"colour"`
+	Description string `json:"description"`
+	IssueCount  int    `json:"issue_count"`
+}
+
 type issueSummary struct {
 	ID              int64        `json:"id"`
 	ProjectID       int64        `json:"project_id"`
@@ -40,7 +55,8 @@ type issueSummary struct {
 	AgentName       string       `json:"agent_name"`
 	Title           string       `json:"title"`
 	Status          db.Status    `json:"status"`
-	Labels          []string     `json:"labels"`
+	Labels          []issueLabel `json:"labels"`
+	Assignee        db.Assignee  `json:"assignee"`
 	RepoRef         string       `json:"repo_ref"`
 	CreatedAt       string       `json:"created_at"`
 	UpdatedAt       string       `json:"updated_at"`
@@ -55,6 +71,30 @@ type issueDetail struct {
 	Body        string       `json:"body"`
 	Comments    []comment    `json:"comments"`
 	Attachments []attachment `json:"attachments"`
+	Events      []issueEvent `json:"events"`
+	MentionedIn []issueRef   `json:"mentioned_in"`
+}
+
+type issueEvent struct {
+	ID        int64        `json:"id"`
+	Author    db.Author    `json:"author"`
+	AgentName string       `json:"agent_name"`
+	CreatedAt string       `json:"created_at"`
+	Kind      db.EventKind `json:"kind"`
+	Old       string       `json:"old"`
+	New       string       `json:"new"`
+}
+
+type issueRef struct {
+	ID          int64        `json:"id"`
+	Title       string       `json:"title"`
+	Status      db.Status    `json:"status"`
+	ProjectSlug string       `json:"project_slug"`
+	Labels      []issueLabel `json:"labels"`
+	Author      db.Author    `json:"author"`
+	AgentName   string       `json:"agent_name"`
+	CreatedAt   string       `json:"created_at"`
+	Excerpt     string       `json:"excerpt"`
 }
 
 type comment struct {
@@ -66,6 +106,7 @@ type comment struct {
 	Verdict   db.Verdict      `json:"verdict"`
 	ReviewID  *int64          `json:"review_id"`
 	CreatedAt string          `json:"created_at"`
+	EditedAt  string          `json:"edited_at"` // Empty if never edited
 	Checklist []checklistItem `json:"checklist"`
 }
 
@@ -113,10 +154,19 @@ func projectJSON(p db.Project) project {
 	}
 }
 
+func issueLabelJSON(l db.IssueLabel) issueLabel { return issueLabel(l) }
+
+func labelJSON(l db.Label) label {
+	return label{
+		ID: l.ID, ProjectID: l.ProjectID, Name: l.Name, Colour: l.Colour, Description: l.Description,
+		IssueCount: l.IssueCount,
+	}
+}
+
 func summaryJSON(i db.IssueSummary) issueSummary {
 	return issueSummary{
 		ID: i.ID, ProjectID: i.ProjectID, ProjectSlug: i.ProjectSlug, Author: i.Author, AgentName: i.AgentName,
-		Title: i.Title, Status: i.Status, Labels: each(i.Labels, same), RepoRef: i.RepoRef,
+		Title: i.Title, Status: i.Status, Labels: each(i.Labels, issueLabelJSON), Assignee: i.Assignee, RepoRef: i.RepoRef,
 		CreatedAt: timeJSON(i.CreatedAt), UpdatedAt: timeJSON(i.UpdatedAt),
 		CommentCount: i.CommentCount, AttachmentCount: i.AttachmentCount,
 		LatestVerdict: i.LatestVerdict, WaitingOn: i.WaitingOn,
@@ -129,13 +179,33 @@ func detailJSON(d board.IssueDetail) issueDetail {
 		Body:         d.Body,
 		Comments:     each(d.Comments, commentJSON),
 		Attachments:  each(d.Attachments, attachmentJSON),
+		Events:       each(d.Events, eventJSON),
+		MentionedIn:  each(d.MentionedIn, refJSON),
+	}
+}
+
+func eventJSON(e db.IssueEvent) issueEvent {
+	return issueEvent{
+		ID: e.ID, Author: e.By.Author, AgentName: e.By.AgentName, CreatedAt: timeJSON(e.CreatedAt),
+		Kind: e.Kind, Old: e.Old, New: e.New,
+	}
+}
+
+func refJSON(r board.IssueRef) issueRef {
+	return issueRef{
+		ID: r.ID, Title: r.Title, Status: r.Status, ProjectSlug: r.ProjectSlug, Labels: each(r.Labels, issueLabelJSON),
+		Author: r.Author, AgentName: r.AgentName, CreatedAt: timeJSON(r.CreatedAt), Excerpt: r.Excerpt,
 	}
 }
 
 func commentJSON(c db.Comment) comment {
+	edited := ""
+	if !c.EditedAt.IsZero() {
+		edited = timeJSON(c.EditedAt)
+	}
 	return comment{
 		ID: c.ID, Author: c.Author, AgentName: c.AgentName, Kind: c.Kind, Body: c.Body,
-		Verdict: c.Verdict, ReviewID: c.ReviewID, CreatedAt: timeJSON(c.CreatedAt),
+		Verdict: c.Verdict, ReviewID: c.ReviewID, CreatedAt: timeJSON(c.CreatedAt), EditedAt: edited,
 		Checklist: each(c.Checklist, func(i db.ChecklistItem) checklistItem {
 			return checklistItem{
 				ID: i.ID, Position: i.Position, Text: i.Text, Sets: each(i.Sets, same), Mark: i.Mark, Note: i.Note,

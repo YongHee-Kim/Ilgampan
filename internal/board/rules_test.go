@@ -44,10 +44,10 @@ func TestCreateIssue(t *testing.T) {
 
 	d := must[IssueDetail](t)(e.CreateIssue(ctx, NewIssue{
 		ProjectID: p.ID, Title: "  Echo\n is short ", Body: "    code\n\n",
-		Labels: []string{" DSP ", "dsp", "", "Audio"}, RepoRef: " engine@main ",
+		Labels: []string{" Question ", "question", "", "Bug"}, RepoRef: " engine@main ",
 	}))
 	if d.Title != "Echo is short" || d.Body != "    code" || d.RepoRef != "engine@main" ||
-		!slices.Equal(d.Labels, []string{"audio", "dsp"}) || d.Author != db.AuthorHuman || d.Status != db.StatusOpen {
+		!slices.Equal(d.LabelNames(), []string{"bug", "question"}) || d.Author != db.AuthorHuman || d.Status != db.StatusOpen {
 		t.Errorf("unexpected issue: %+v", d)
 	}
 	if d.Comments == nil || d.Attachments == nil {
@@ -78,6 +78,8 @@ func TestCreateIssue(t *testing.T) {
 		{func(n *NewIssue) { n.Body = strings.Repeat("a", maxBody+1) }, "body has"},
 		{func(n *NewIssue) { n.Labels = []string{strings.Repeat("a", maxLabel+1)} }, "label has"},
 		{func(n *NewIssue) { n.Labels = many }, "21 labels"},
+		{func(n *NewIssue) { n.Labels = []string{"bug", "dsp"} }, `no label "dsp". Use: accessibility, bug, `},
+		{func(n *NewIssue) { n.Assignee = "claude" }, "assignee must be"},
 		{func(n *NewIssue) { n.RepoRef = strings.Repeat("a", maxRef+1) }, "repo ref has"},
 	} {
 		n := NewIssue{ProjectID: p.ID, Title: "ok"}
@@ -103,36 +105,36 @@ func TestUpdateIssue(t *testing.T) {
 	id := e.issue().ID
 	e.events()
 
-	labels, title := []string{"B", "a", "b "}, " New "
-	d := must[IssueDetail](t)(e.UpdateIssue(ctx, id, db.IssueUpdate{Title: &title, Labels: &labels, Body: new("text ")}))
-	if d.Title != "New" || d.Body != "text" || !slices.Equal(d.Labels, []string{"a", "b"}) || d.Status != db.StatusOpen {
+	labels, title := []string{"Question", "bug", "question "}, " New "
+	d := must[IssueDetail](t)(e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Title: &title, Labels: &labels, Body: new("text ")})))
+	if d.Title != "New" || d.Body != "text" || !slices.Equal(d.LabelNames(), []string{"bug", "question"}) || d.Status != db.StatusOpen {
 		t.Errorf("unexpected issue: %+v", d)
 	}
-	if title != " New " || labels[0] != "B" {
+	if title != " New " || labels[0] != "Question" {
 		t.Error("the caller's values were changed")
 	}
 	e.wantEvents("issue.changed")
 
-	_, err := e.UpdateIssue(ctx, id, db.IssueUpdate{})
+	_, err := e.UpdateIssue(ctx, id, IssueEdit{})
 	wantErr(t, err, KindInvalid, "nothing to change")
-	_, err = e.UpdateIssue(ctx, id, db.IssueUpdate{Title: new(" ")})
+	_, err = e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Title: new(" ")}))
 	wantErr(t, err, KindInvalid, "title")
-	_, err = e.UpdateIssue(ctx, id, db.IssueUpdate{Status: new(db.Status("done"))})
+	_, err = e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Status: new(db.Status("done"))}))
 	wantErr(t, err, KindInvalid, "status must be")
-	_, err = e.UpdateIssue(ctx, 99, db.IssueUpdate{Title: new("x")})
+	_, err = e.UpdateIssue(ctx, 99, edit(db.IssueUpdate{Title: new("x")}))
 	wantErr(t, err, KindNotFound, "no issue #99")
 
 	// Only a review can start a review, but saving the same status is fine.
-	_, err = e.UpdateIssue(ctx, id, db.IssueUpdate{Status: new(db.StatusReview), Title: new("Lost")})
+	_, err = e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Status: new(db.StatusReview), Title: new("Lost")}))
 	wantErr(t, err, KindInvalid, "Only an agent can start a review")
 	if got := e.get(id); got.Title != "New" {
 		t.Error("a refused update changed the title")
 	}
 	e.wantEvents()
 	e.review(id)
-	must[IssueDetail](t)(e.UpdateIssue(ctx, id, db.IssueUpdate{Status: new(db.StatusReview)}))
+	must[IssueDetail](t)(e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Status: new(db.StatusReview)})))
 	for _, s := range []db.Status{db.StatusClosed, db.StatusInProgress, db.StatusOpen} {
-		if d := must[IssueDetail](t)(e.UpdateIssue(ctx, id, db.IssueUpdate{Status: &s})); d.Status != s {
+		if d := must[IssueDetail](t)(e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Status: &s}))); d.Status != s {
 			t.Errorf("status %s, want %s", d.Status, s)
 		}
 	}
@@ -355,7 +357,7 @@ func TestLists(t *testing.T) {
 		e.advance(1e9)
 		return must[IssueDetail](t)(e.CreateIssue(ctx, NewIssue{ProjectID: p.ID, Title: title, Labels: labels})).ID
 	}
-	one, two, three := add(audio, "Echo", "dsp"), add(core, "100% blend"), add(audio, "Knock")
+	one, two, three := add(audio, "Echo", "bug"), add(core, "100% blend"), add(audio, "Knock")
 	e.reply(two, "")
 
 	for _, c := range []struct {
@@ -368,7 +370,7 @@ func TestLists(t *testing.T) {
 		{IssueFilter{ProjectID: core.ID}, []int64{two}},
 		{IssueFilter{ProjectID: core.ID, Project: "audio"}, []int64{}},
 		{IssueFilter{ProjectID: 99}, []int64{}},
-		{IssueFilter{Label: " DSP "}, []int64{one}},
+		{IssueFilter{Label: " BUG "}, []int64{one}},
 		{IssueFilter{Query: " 100% "}, []int64{two}},
 		{IssueFilter{Status: db.StatusClosed}, []int64{}},
 		{IssueFilter{Inbox: true}, []int64{three, one}},

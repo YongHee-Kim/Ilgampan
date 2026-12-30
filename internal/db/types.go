@@ -22,6 +22,22 @@ const (
 	AuthorAgent Author = "agent"
 )
 
+// Actor is who makes a change.
+type Actor struct {
+	Author    Author
+	AgentName string // Optional, and empty for the user
+}
+
+// Assignee is who should work on an issue.
+type Assignee string
+
+// The assignees.
+const (
+	AssigneeNobody Assignee = ""
+	AssigneeHuman  Assignee = "human"
+	AssigneeAgent  Assignee = "agent"
+)
+
 // CommentKind is the purpose of a comment.
 type CommentKind string
 
@@ -88,6 +104,58 @@ type NewProject struct {
 	RepoTag string
 }
 
+// ProjectUpdate holds the changes for [Writer.UpdateProject]. Nil fields stay as
+// they are.
+type ProjectUpdate struct {
+	Name    *string
+	RepoTag *string
+}
+
+// IssueLabel is a label as an issue shows it.
+type IssueLabel struct {
+	Name        string `json:"name"` // Trimmed, lowercase
+	Colour      string `json:"colour"`
+	Description string `json:"description"`
+}
+
+// Label is a label of a project.
+type Label struct {
+	ID        int64
+	ProjectID int64
+	IssueLabel
+	IssueCount int
+}
+
+// LabelUpdate holds the changes for [Writer.UpdateLabel]. Nil fields stay as
+// they are.
+type LabelUpdate struct {
+	Name        *string
+	Colour      *string
+	Description *string
+}
+
+// EventKind is what changed in an [IssueEvent].
+type EventKind string
+
+// The kinds of event.
+const (
+	EventStatus       EventKind = "status"
+	EventTitle        EventKind = "title"
+	EventAssignee     EventKind = "assignee"
+	EventLabelAdded   EventKind = "label_added"
+	EventLabelRemoved EventKind = "label_removed"
+)
+
+// IssueEvent is one change in the history of an issue.
+type IssueEvent struct {
+	ID        int64
+	By        Actor
+	Kind      EventKind
+	Old       string // For labels, only one of Old and New is set
+	New       string
+	CreatedAt time.Time
+}
+
 // IssueSummary is an issue as shown in a list, without its body.
 type IssueSummary struct {
 	ID              int64
@@ -97,7 +165,8 @@ type IssueSummary struct {
 	AgentName       string
 	Title           string
 	Status          Status
-	Labels          []string // Alphabetical, never nil
+	Labels          []IssueLabel // Alphabetical, never nil
+	Assignee        Assignee
 	RepoRef         string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -105,6 +174,15 @@ type IssueSummary struct {
 	AttachmentCount int     // Without drafts
 	LatestVerdict   Verdict // The last verdict given, even if a newer review awaits one
 	WaitingOn       WaitingOn
+}
+
+// LabelNames returns the names of the issue's labels.
+func (s IssueSummary) LabelNames() []string {
+	names := make([]string, len(s.Labels))
+	for i, l := range s.Labels {
+		names[i] = l.Name
+	}
+	return names
 }
 
 // Issue is an issue with its body.
@@ -119,8 +197,9 @@ type NewIssue struct {
 	Author    Author
 	AgentName string
 	Title     string
-	Status    Status // Empty means StatusOpen
-	Labels    []string
+	Status    Status   // Empty means StatusOpen
+	Labels    []string // Names
+	Assignee  Assignee
 	RepoRef   string
 	Body      string
 }
@@ -128,11 +207,12 @@ type NewIssue struct {
 // IssueUpdate holds the changes for [Writer.UpdateIssue]. Nil fields stay as
 // they are.
 type IssueUpdate struct {
-	Title   *string
-	Status  *Status
-	Labels  *[]string // Replaces all labels
-	RepoRef *string
-	Body    *string
+	Title    *string
+	Status   *Status
+	Labels   *[]string // Names. Replaces all labels
+	Assignee *Assignee
+	RepoRef  *string
+	Body     *string
 }
 
 // IssueFilter selects issues for [Reader.ListIssues]. Conditions are combined,
@@ -141,6 +221,7 @@ type IssueFilter struct {
 	ProjectID int64
 	Status    Status
 	Label     string // Exact match
+	Assignee  Assignee
 	Query     string // Text to find in the title or body, ignoring ASCII case
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means no limit
@@ -157,6 +238,7 @@ type Comment struct {
 	Verdict   Verdict
 	ReviewID  *int64 // The review that a verdict answers, otherwise nil
 	CreatedAt time.Time
+	EditedAt  time.Time       // Zero if never edited
 	Checklist []ChecklistItem // In order, never nil
 }
 

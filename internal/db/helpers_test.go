@@ -67,6 +67,16 @@ func addProject(t *testing.T, d *DB, slug string) Project {
 	return must[Project](t)(d.CreateProject(t.Context(), NewProject{Slug: slug, Name: slug}))
 }
 
+var user = Actor{Author: AuthorHuman}
+
+// addLabels adds labels in one colour.
+func addLabels(t *testing.T, d *DB, projectID int64, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		must[Label](t)(d.CreateLabel(t.Context(), projectID, IssueLabel{Name: name, Colour: "#123456"}))
+	}
+}
+
 func addIssue(t *testing.T, d *DB, projectID int64, title string) Issue {
 	t.Helper()
 	return must[Issue](t)(d.CreateIssue(t.Context(), NewIssue{ProjectID: projectID, Author: AuthorHuman, Title: title}))
@@ -97,7 +107,12 @@ func addFile(t *testing.T, d *DB, n NewAttachment) Attachment {
 
 func setStatus(t *testing.T, d *DB, issueID int64, s Status) {
 	t.Helper()
-	must[Issue](t)(d.UpdateIssue(t.Context(), issueID, IssueUpdate{Status: &s}))
+	must[Issue](t)(d.UpdateIssue(t.Context(), user, issueID, IssueUpdate{Status: &s}))
+}
+
+func assign(t *testing.T, d *DB, by Actor, issueID int64, a Assignee) {
+	t.Helper()
+	must[Issue](t)(d.UpdateIssue(t.Context(), by, issueID, IssueUpdate{Assignee: &a}))
 }
 
 func listIDs(t *testing.T, d *DB, f IssueFilter) []int64 {

@@ -7,16 +7,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // useMigrations makes Open behave as a version of the program with these steps.
+// To add steps to the released ones, use later.
 func useMigrations(t *testing.T, steps ...string) {
 	released := migrations
 	migrations = steps
 	t.Cleanup(func() { migrations = released })
 }
+
+func later(steps ...string) []string { return slices.Concat(migrations, steps) }
 
 func captureLog(t *testing.T) *bytes.Buffer {
 	var b bytes.Buffer
@@ -65,16 +69,16 @@ func TestUpgradeMakesABackup(t *testing.T) {
 	if data := must[[]byte](t)(os.ReadFile(path)); bytes.Contains(data, []byte("second")) {
 		t.Fatal("the change is in the main file already, so this proves nothing")
 	}
-	useMigrations(t, migration1, "CREATE TABLE extra (x);")
+	useMigrations(t, later("CREATE TABLE extra (x);")...)
 	upgraded := openAt(t, path, clock.Now)
-	if v := userVersion(t, upgraded); v != 2 {
-		t.Errorf("version = %d, want 2", v)
+	if v := userVersion(t, upgraded); v != 3 {
+		t.Errorf("version = %d, want 3", v)
 	}
-	first := path + ".v1-2026-12-29-213000.backup"
+	first := path + ".v2-2026-12-29-213000.backup"
 	if got := backups(t, path); len(got) != 1 || got[0] != first {
 		t.Fatalf("backups %q, want %q", got, first)
 	}
-	wantBackup(t, first, 1, 2)
+	wantBackup(t, first, 2, 2)
 	if s := logged.String(); strings.Count(s, "\n") != 1 || !strings.Contains(s, first) {
 		t.Errorf("logged %q", s)
 	}
@@ -94,9 +98,9 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 
 	// The first new step works, but must not stay without the second one.
 	released := migrations
-	useMigrations(t, migration1, "CREATE TABLE extra (x); DELETE FROM projects;", "SELECT * FROM missing;")
+	useMigrations(t, later("CREATE TABLE extra (x); DELETE FROM projects;", "SELECT * FROM missing;")...)
 	for range 2 { // At the same second, so that the names would be the same.
-		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), "migration 3") {
+		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), "migration 4") {
 			t.Fatalf("got %v", err)
 		}
 	}
@@ -105,7 +109,7 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 		t.Fatalf("backups: %q", got)
 	}
 	for _, b := range got {
-		wantBackup(t, b, 1, 1)
+		wantBackup(t, b, 2, 1)
 	}
 
 	migrations = released
@@ -122,12 +126,12 @@ func TestNoUpgradeWithoutABackup(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(path+".backup.tmp", "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	useMigrations(t, migration1, "CREATE TABLE extra (x);")
+	useMigrations(t, later("CREATE TABLE extra (x);")...)
 	if _, err := Open(t.Context(), path, newClock().Now); err == nil || !strings.Contains(err.Error(), "backing it up failed") {
 		t.Fatalf("got %v", err)
 	}
-	if v := userVersion(t, d); v != 1 {
-		t.Errorf("version = %d, want 1", v)
+	if v := userVersion(t, d); v != 2 {
+		t.Errorf("version = %d, want 2", v)
 	}
 }
 

@@ -2,17 +2,23 @@ package db
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
-// inInbox is the only definition of the agent inbox: an issue is waiting on an
-// agent when the last thing written on it came from the user. In it, i is the
-// issue and last is its latest comment, whose columns are null if there is none.
+// inInbox is the only definition of the agent inbox. In it, i is the issue and
+// last is its latest comment, whose columns are null if there is none. An issue
+// is waiting on an agent if one of these is true:
 //
-//   - With comments: the user wrote the latest one, whatever the status. This is
-//     how agents learn that work was approved.
-//   - Without comments: the user created the issue and it isn't closed.
-const inInbox = `COALESCE(last.author = 'human', i.author = 'human' AND i.status <> 'closed')`
+//   - Its latest comment is a verdict, whoever is assigned and whatever its
+//     status. This is how agents learn that work was approved.
+//   - It isn't assigned to the user, and the last thing written on it came from
+//     the user: the latest comment or, without comments, the issue itself unless
+//     it is closed.
+//   - The user handed it over, and it isn't closed.
+const inInbox = `(COALESCE(last.verdict, '') <> ''
+	OR i.assignee <> 'human' AND COALESCE(last.author = 'human', i.author = 'human' AND i.status <> 'closed')
+	OR i.handed_over = 1 AND i.status <> 'closed')`
 
 const fromIssues = `
 	FROM issues i
@@ -21,7 +27,9 @@ const fromIssues = `
 
 const summaryColumns = `
 	i.id, i.project_id, p.slug, i.author, i.agent_name, i.title, i.status,
-	(SELECT json_group_array(label ORDER BY label) FROM issue_labels WHERE issue_id = i.id),
+	(SELECT json_group_array(json_object('name', l.name, 'colour', l.colour, 'description', l.description) ORDER BY l.name)
+		FROM issue_labels il JOIN labels l ON l.id = il.label_id WHERE il.issue_id = i.id),
+	i.assignee,
 	i.repo_ref, i.created_at, i.updated_at,
 	(SELECT COUNT(*) FROM comments WHERE issue_id = i.id),
 	(SELECT COUNT(*) FROM attachments WHERE issue_id = i.id AND draft = 0),
@@ -33,7 +41,7 @@ const summaryColumns = `
 func summaryFields(s *IssueSummary) []any {
 	return []any{
 		&s.ID, &s.ProjectID, &s.ProjectSlug, &s.Author, &s.AgentName, &s.Title, &s.Status,
-		listColumn{&s.Labels},
+		listColumn[IssueLabel]{&s.Labels}, &s.Assignee,
 		&s.RepoRef, timeColumn{&s.CreatedAt}, timeColumn{&s.UpdatedAt},
 		&s.CommentCount, &s.AttachmentCount, &s.LatestVerdict, &s.WaitingOn,
 	}
@@ -56,7 +64,11 @@ func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary,
 		add(`i.status = ?`, f.Status)
 	}
 	if f.Label != "" {
-		add(`EXISTS (SELECT 1 FROM issue_labels WHERE issue_id = i.id AND label = ?)`, f.Label)
+		add(`EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label_id
+			WHERE il.issue_id = i.id AND l.name = ?)`, f.Label)
+	}
+	if f.Assignee != "" {
+		add(`i.assignee = ?`, f.Assignee)
 	}
 	if f.Query != "" {
 		pattern := "%" + escapeLike(f.Query) + "%"
@@ -101,7 +113,7 @@ func (r *Reader) GetIssue(ctx context.Context, id int64) (Issue, error) {
 }
 
 // CreateIssue adds an issue. It returns [ErrNotFound] if the project doesn't
-// exist.
+// exist, and [ErrUnknownLabel] if the project doesn't have one of the labels.
 func (w *Writer) CreateIssue(ctx context.Context, n NewIssue) (Issue, error) {
 	if n.Status == "" {
 		n.Status = StatusOpen
@@ -110,13 +122,13 @@ func (w *Writer) CreateIssue(ctx context.Context, n NewIssue) (Issue, error) {
 	err := w.atomic(ctx, func(w *Writer) error {
 		now := formatTime(w.now())
 		id, err := scanID(w.q.QueryRowContext(ctx, `
-			INSERT INTO issues (project_id, author, agent_name, title, status, repo_ref, body, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			n.ProjectID, n.Author, n.AgentName, n.Title, n.Status, n.RepoRef, n.Body, now, now))
+			INSERT INTO issues (project_id, author, agent_name, title, status, assignee, repo_ref, body, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			n.ProjectID, n.Author, n.AgentName, n.Title, n.Status, n.Assignee, n.RepoRef, n.Body, now, now))
 		if err != nil {
 			return wrap(err, "create issue in project %d", n.ProjectID)
 		}
-		if err := w.addLabels(ctx, id, n.Labels); err != nil {
+		if err := w.setLabels(ctx, id, n.Labels); err != nil {
 			return err
 		}
 		i, err = w.GetIssue(ctx, id)
@@ -126,50 +138,101 @@ func (w *Writer) CreateIssue(ctx context.Context, n NewIssue) (Issue, error) {
 }
 
 // UpdateIssue changes the fields set in u and the time of the last update, and
-// returns the result. An empty u changes nothing. It returns [ErrNotFound] if
-// the issue doesn't exist.
-func (w *Writer) UpdateIssue(ctx context.Context, id int64, u IssueUpdate) (Issue, error) {
-	if u == (IssueUpdate{}) {
-		return w.GetIssue(ctx, id)
-	}
+// returns the result. It adds what really changed to the issue's history. If
+// nothing did, not even the time changes. It returns [ErrNotFound] if the issue
+// doesn't exist, and [ErrUnknownLabel] if its project doesn't have one of the
+// labels.
+//
+// If the user assigns the issue to an agent, that hands it over. Any other new
+// assignee ends a hand-over.
+func (w *Writer) UpdateIssue(ctx context.Context, by Actor, id int64, u IssueUpdate) (Issue, error) {
 	var i Issue
 	err := w.atomic(ctx, func(w *Writer) error {
+		before, err := w.GetIssue(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !u.changes(before) {
+			i = before
+			return nil
+		}
+		handOver := by.Author == AuthorHuman && u.Assignee != nil && *u.Assignee == AssigneeAgent
 		res, err := w.q.ExecContext(ctx, `
 			UPDATE issues SET
 				title = COALESCE(?, title),
 				status = COALESCE(?, status),
+				handed_over = CASE WHEN COALESCE(?, assignee) = assignee THEN handed_over ELSE ? END,
+				assignee = COALESCE(?, assignee),
 				repo_ref = COALESCE(?, repo_ref),
 				body = COALESCE(?, body),
 				updated_at = ?
 			WHERE id = ?`,
-			u.Title, u.Status, u.RepoRef, u.Body, formatTime(w.now()), id)
+			u.Title, u.Status, u.Assignee, handOver, u.Assignee, u.RepoRef, u.Body, formatTime(w.now()), id)
 		if err := mustAffect(res, err, "update issue %d", id); err != nil {
 			return err
 		}
 		if u.Labels != nil {
-			if _, err := w.q.ExecContext(ctx, `DELETE FROM issue_labels WHERE issue_id = ?`, id); err != nil {
-				return wrap(err, "replace labels of issue %d", id)
-			}
-			if err := w.addLabels(ctx, id, *u.Labels); err != nil {
+			if err := w.setLabels(ctx, id, *u.Labels); err != nil {
 				return err
 			}
 		}
-		i, err = w.GetIssue(ctx, id)
-		return err
+		if i, err = w.GetIssue(ctx, id); err != nil {
+			return err
+		}
+		return w.addChanges(ctx, by, before.IssueSummary, i.IssueSummary)
 	})
 	return i, err
 }
 
-// addLabels stores labels exactly as given, ignoring duplicates.
-func (w *Writer) addLabels(ctx context.Context, issueID int64, labels []string) error {
-	list, err := jsonArray(labels)
-	if err != nil {
-		return wrap(err, "encode labels")
-	}
-	_, err = w.q.ExecContext(ctx, `
-		INSERT INTO issue_labels (issue_id, label)
-		SELECT DISTINCT ?, value FROM json_each(?)`, issueID, list)
-	return wrap(err, "add labels to issue %d", issueID)
+// changes reports whether u has a value that i doesn't.
+func (u IssueUpdate) changes(i Issue) bool {
+	return u.Title != nil && *u.Title != i.Title ||
+		u.Status != nil && *u.Status != i.Status ||
+		u.Assignee != nil && *u.Assignee != i.Assignee ||
+		u.RepoRef != nil && *u.RepoRef != i.RepoRef ||
+		u.Body != nil && *u.Body != i.Body ||
+		u.Labels != nil && !slices.Equal(slices.Compact(slices.Sorted(slices.Values(*u.Labels))), i.LabelNames())
+}
+
+// DeleteIssue deletes an issue and everything in it, or returns [ErrNotFound].
+// The caller removes its files after the transaction commits.
+func (w *Writer) DeleteIssue(ctx context.Context, id int64) error {
+	res, err := w.q.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, id)
+	return mustAffect(res, err, "delete issue %d", id)
+}
+
+// FindIssues returns the ids of up to limit issues: first those whose number
+// starts with q, then those whose title contains it, ignoring ASCII case. In both
+// groups, issues of the given project come first. An empty q finds the newest.
+func (r *Reader) FindIssues(ctx context.Context, q string, projectID int64, limit int) ([]int64, error) {
+	like := escapeLike(q)
+	rows, err := r.q.QueryContext(ctx, `
+		SELECT id FROM (SELECT id, project_id, title, ?1 <> '' AND id LIKE ?1 || '%' ESCAPE '\' AS by_number FROM issues)
+		WHERE by_number OR title LIKE '%' || ?1 || '%' ESCAPE '\'
+		ORDER BY by_number DESC, project_id = ?2 DESC, CASE WHEN by_number THEN id ELSE -id END
+		LIMIT ?3`, like, projectID, limit)
+	ids, err := collect(rows, err, scanID)
+	return ids, wrap(err, "find issues")
+}
+
+// Text is the description of an issue, or a comment on it.
+type Text struct {
+	IssueID int64
+	Body    string
+}
+
+// TextsWith returns the texts on other issues that contain s, by issue.
+func (r *Reader) TextsWith(ctx context.Context, s string, exceptIssue int64) ([]Text, error) {
+	rows, err := r.q.QueryContext(ctx, `
+		SELECT id, body FROM issues WHERE id <> ?1 AND instr(body, ?2)
+		UNION ALL
+		SELECT issue_id, body FROM comments WHERE issue_id <> ?1 AND instr(body, ?2)
+		ORDER BY 1`, exceptIssue, s)
+	texts, err := collect(rows, err, func(r row) (t Text, err error) {
+		err = r.Scan(&t.IssueID, &t.Body)
+		return t, err
+	})
+	return texts, wrap(err, "find texts")
 }
 
 // touchIssue records that something was added to an issue.

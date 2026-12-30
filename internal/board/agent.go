@@ -15,7 +15,8 @@ type AgentIssue struct {
 	Project   string // A slug
 	Title     string
 	Body      string
-	Labels    []string
+	Labels    []string // Names that the project has
+	Assignee  db.Assignee
 	RepoRef   string
 }
 
@@ -24,10 +25,10 @@ type AgentIssue struct {
 func (b *Board) AgentCreateIssue(ctx context.Context, n AgentIssue) (IssueDetail, error) {
 	return b.createIssue(ctx, db.NewIssue{
 		Author: db.AuthorAgent, AgentName: n.AgentName,
-		Title: n.Title, Body: n.Body, Labels: n.Labels, RepoRef: n.RepoRef,
+		Title: n.Title, Body: n.Body, Labels: n.Labels, Assignee: n.Assignee, RepoRef: n.RepoRef,
 	}, func(r *db.Reader) (db.Project, error) {
 		return projectBySlug(ctx, r, n.Project)
-	})
+	}, nil)
 }
 
 // Posted is what an agent wrote, and the issue as it is afterwards.
@@ -71,6 +72,7 @@ func (b *Board) AgentPostReview(ctx context.Context, issueID int64, n AgentRevie
 	if _, err := getIssue(ctx, b.db.Reader, issueID); err != nil {
 		return Posted{}, err
 	}
+	by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
 	defer func() {
 		for _, f := range files {
 			if f.temp != "" {
@@ -102,7 +104,7 @@ func (b *Board) AgentPostReview(ctx context.Context, issueID int64, n AgentRevie
 			}
 			p.Attachments = append(p.Attachments, a)
 		}
-		issue, err := t.UpdateIssue(ctx, issueID, db.IssueUpdate{Status: new(db.StatusReview)})
+		issue, err := t.UpdateIssue(ctx, by, issueID, db.IssueUpdate{Status: new(db.StatusReview)})
 		p.Issue = issue.IssueSummary
 		return err
 	})
@@ -204,6 +206,8 @@ type AgentReply struct {
 	AgentName string
 	Body      string
 	Status    db.Status // Optional
+	Labels    *[]string // Names. Replaces all labels, unless it is nil
+	Assignee  *db.Assignee
 }
 
 // AgentReply adds a note by an agent, which takes the issue out of the inbox.
@@ -222,6 +226,12 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 	if n.Status != "" {
 		c.status(n.Status)
 	}
+	if n.Labels != nil {
+		n.Labels = new(c.labels(*n.Labels))
+	}
+	if n.Assignee != nil {
+		c.assignee(*n.Assignee)
+	}
 	if n.Status == db.StatusReview {
 		c.fail("A reply can't set the status to review. Use post_review instead.")
 	}
@@ -239,8 +249,16 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 		if n.Status != "" && before.Status == db.StatusReview {
 			return problem(KindConflict, nil, "This issue is waiting for the user's review, so a reply can't change its status. Reply without a status, or post a new review instead.")
 		}
-		changed = n.Status != "" && n.Status != before.Status && before.Status != db.StatusClosed
-		if changed && n.Status == db.StatusClosed {
+		if n.Labels != nil {
+			if err := knowsLabels(ctx, w.Reader, before.ProjectID, *n.Labels); err != nil {
+				return err
+			}
+		}
+		u := db.IssueUpdate{Labels: n.Labels, Assignee: n.Assignee}
+		if n.Status != "" && n.Status != before.Status && before.Status != db.StatusClosed {
+			u.Status = &n.Status
+		}
+		if u.Status != nil && n.Status == db.StatusClosed {
 			review, err := w.LatestReview(ctx, issueID)
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return err
@@ -255,13 +273,10 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 		if err != nil {
 			return err
 		}
-		if changed {
-			if _, err := w.UpdateIssue(ctx, issueID, db.IssueUpdate{Status: &n.Status}); err != nil {
-				return err
-			}
-		}
-		after, err := w.GetIssue(ctx, issueID)
+		by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
+		after, err := w.UpdateIssue(ctx, by, issueID, u)
 		p.Issue = after.IssueSummary
+		changed = after.Status != before.Status || after.Assignee != before.Assignee || !slices.Equal(after.Labels, before.Labels)
 		return err
 	})
 	if err != nil {

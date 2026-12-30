@@ -13,20 +13,22 @@ import (
 // The longest texts, in characters, and the longest lists. They are far above
 // normal use and only stop mistakes, such as a whole file sent as a title.
 const (
-	maxName      = 100 // Project names and tags, sets, versions
-	maxTitle     = 200
-	maxRef       = 200
-	maxAgentName = 50
-	maxLabel     = 50
-	maxFilename  = 255
-	maxCriterion = 1_000 // The text of a checklist item
-	maxNote      = 10_000
-	maxBody      = 100_000
-	maxQuery     = 200
+	maxName        = 100 // Project names and tags, sets, versions
+	maxTitle       = 200
+	maxRef         = 200
+	maxAgentName   = 50
+	maxLabel       = 50
+	maxDescription = 200 // Of a label
+	maxFilename    = 255
+	maxCriterion   = 1_000 // The text of a checklist item
+	maxNote        = 10_000
+	maxBody        = 100_000
+	maxQuery       = 200
 
-	maxLabels      = 20
-	maxChecklist   = 100
-	maxAttachments = 200 // In one comment
+	maxLabels        = 20
+	maxProjectLabels = 100
+	maxChecklist     = 100
+	maxAttachments   = 200 // In one comment
 )
 
 // checker tidies and checks text fields in place. It keeps the first problem,

@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -46,13 +47,18 @@ func clientLeft(r *http.Request, err error) bool {
 	return r.Context().Err() != nil && errors.Is(err, context.Canceled)
 }
 
-// decode reads a JSON object into the struct that into points to. It is strict,
-// so that a mistake is reported rather than ignored.
+// decode reads the request's JSON object into the struct that into points to.
 func decode(r *http.Request, into any) error {
 	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "application/json" {
 		return badRequest("Send the request as JSON, with the content type application/json.")
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBytes+1))
+	return decodeJSON(r.Body, into)
+}
+
+// decodeJSON reads a JSON object into the struct that into points to. It is
+// strict, so that a mistake is reported rather than ignored.
+func decodeJSON(from io.Reader, into any) error {
+	body, err := io.ReadAll(io.LimitReader(from, maxJSONBytes+1))
 	switch {
 	case err != nil:
 		return badRequest("The request stopped before all of it arrived. Try again.")
@@ -93,6 +99,23 @@ func hasNull(body []byte) bool {
 			return true
 		}
 	}
+}
+
+// query returns the values after the ? in the address. Each name may be there
+// only once, and the caller refuses names that it doesn't know.
+func query(r *http.Request) (map[string]string, error) {
+	all, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, badRequest("The address has a badly encoded search.")
+	}
+	one := map[string]string{}
+	for name, values := range all {
+		if len(values) > 1 {
+			return nil, badRequest("Give %q only once.", name)
+		}
+		one[name] = values[0]
+	}
+	return one, nil
 }
 
 func pathID(r *http.Request) (int64, error) {

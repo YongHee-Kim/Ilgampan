@@ -39,12 +39,12 @@ func formatList(issues []db.IssueSummary, limit int) string {
 			b.WriteByte('\n')
 		}
 		title := singleLine(issue.Title)
-		fmt.Fprintf(&b, "#%d [%s] [proj:%s] %s", issue.ID, issue.Status, issue.ProjectSlug, title)
+		fmt.Fprintf(&b, "#%d [%s]%s [proj:%s] %s", issue.ID, issue.Status, assigneeTag(issue.Assignee), issue.ProjectSlug, title)
 		// The last brackets are always the labels, even if a title has some too.
 		if len(issue.Labels) > 0 || strings.HasSuffix(title, "]") {
 			labels := make([]string, len(issue.Labels))
 			for i, label := range issue.Labels {
-				labels[i] = strings.ReplaceAll(bracketed(label), ",", ";")
+				labels[i] = strings.ReplaceAll(bracketed(label.Name), ",", ";")
 			}
 			fmt.Fprintf(&b, " [%s]", strings.Join(labels, ","))
 		}
@@ -64,7 +64,7 @@ func formatIssue(d board.IssueDetail, checklists map[int64][]db.ChecklistItem, s
 	w := writer{whole: since != nil}
 	later := since != nil && *since > 0
 
-	fmt.Fprintf(&w, "#%d [%s] [proj:%s]", d.ID, d.Status, d.ProjectSlug)
+	fmt.Fprintf(&w, "#%d [%s]%s [proj:%s]", d.ID, d.Status, assigneeTag(d.Assignee), d.ProjectSlug)
 	if d.RepoRef != "" {
 		fmt.Fprintf(&w, " [repo:%s]", bracketed(d.RepoRef))
 	}
@@ -90,6 +90,13 @@ func formatIssue(d board.IssueDetail, checklists map[int64][]db.ChecklistItem, s
 	}
 	w.files(files[0])
 
+	if later && len(d.Edited) > 0 {
+		ids := make([]string, len(d.Edited))
+		for i, id := range d.Edited {
+			ids[i] = fmt.Sprintf("c%d", id)
+		}
+		fmt.Fprintf(&w, "\nEdited earlier comments: %s", strings.Join(ids, ", "))
+	}
 	switch {
 	case d.Omitted == 1:
 		w.WriteString("\n--- 1 earlier comment omitted")
@@ -117,6 +124,9 @@ func (w *writer) comment(c db.Comment, files []board.Attachment, checklists map[
 	w.WriteString(" (" + string(c.Kind))
 	if c.Verdict != db.VerdictNone && c.ReviewID != nil {
 		fmt.Fprintf(w, ", %s, on c%d", c.Verdict, *c.ReviewID)
+	}
+	if !c.EditedAt.IsZero() {
+		w.WriteString(", edited")
 	}
 	w.WriteByte(')')
 	w.prose(c.Body, c.ID-1)
@@ -219,6 +229,17 @@ func plain(s string) string {
 		}
 		return r
 	}, lineBreaks.Replace(s))
+}
+
+func assigneeTag(a db.Assignee) string {
+	switch a {
+	case db.AssigneeHuman:
+		return " →user"
+	case db.AssigneeAgent:
+		return " →agent"
+	default:
+		return ""
+	}
 }
 
 // singleLine puts a text on one line. The board already does this for most

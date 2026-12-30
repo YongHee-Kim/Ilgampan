@@ -29,16 +29,29 @@ func (c timeColumn) Scan(src any) error {
 	return err
 }
 
-// listColumn scans a JSON array of strings into a slice that is never nil.
-type listColumn struct{ dst *[]string }
+// optionalTime is like timeColumn, for a column that is empty if there is no
+// time. That becomes the zero time.
+type optionalTime struct{ dst *time.Time }
 
 // Scan implements [sql.Scanner].
-func (c listColumn) Scan(src any) error {
+func (c optionalTime) Scan(src any) error {
+	if src == "" {
+		*c.dst = time.Time{}
+		return nil
+	}
+	return timeColumn{c.dst}.Scan(src)
+}
+
+// listColumn scans a JSON array into a slice that is never nil.
+type listColumn[T any] struct{ dst *[]T }
+
+// Scan implements [sql.Scanner].
+func (c listColumn[T]) Scan(src any) error {
 	text, ok := src.(string)
 	if !ok {
 		return fmt.Errorf("list is %T, not text", src)
 	}
-	list := []string{}
+	list := []T{}
 	if err := json.Unmarshal([]byte(text), &list); err != nil {
 		return err
 	}

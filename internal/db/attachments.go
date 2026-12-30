@@ -110,27 +110,62 @@ func (w *Writer) ClaimDrafts(ctx context.Context, commentID int64, attachmentIDs
 		if err := w.q.QueryRowContext(ctx, `SELECT issue_id FROM comments WHERE id = ?`, commentID).Scan(&issueID); err != nil {
 			return wrap(err, "comment %d", commentID)
 		}
-
-		// Check first, so that a failed claim changes nothing even if the
-		// caller goes on to commit.
-		rows, err := w.q.QueryContext(ctx, `
-			SELECT id FROM attachments
-			WHERE draft = 1 AND issue_id = ? AND id IN (SELECT value FROM json_each(?))`, issueID, list)
-		drafts, err := collect(rows, err, scanID)
-		if err != nil {
-			return wrap(err, "find drafts")
+		if err := w.checkDrafts(ctx, issueID, ids, list); err != nil {
+			return err
 		}
-		for _, id := range ids {
-			if !slices.Contains(drafts, id) {
-				return fmt.Errorf("attachment %d: %w", id, ErrNotDraft)
-			}
-		}
-
 		_, err = w.q.ExecContext(ctx, `
 			UPDATE attachments SET comment_id = ?, draft = 0
 			WHERE id IN (SELECT value FROM json_each(?))`, commentID, list)
 		return wrapVersion(err, "claim drafts for comment %d", commentID)
 	})
+}
+
+// ClaimDraftsForBody is like [Writer.ClaimDrafts], for the issue's own text.
+func (w *Writer) ClaimDraftsForBody(ctx context.Context, issueID int64, attachmentIDs []int64) error {
+	ids := slices.Compact(slices.Sorted(slices.Values(attachmentIDs)))
+	list, err := jsonArray(ids)
+	if err != nil {
+		return wrap(err, "encode attachment ids")
+	}
+	return w.atomic(ctx, func(w *Writer) error {
+		if err := w.checkDrafts(ctx, issueID, ids, list); err != nil {
+			return err
+		}
+		// The unique index only covers files that have a comment.
+		var twice bool
+		if err := w.q.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM attachments
+				WHERE issue_id = ? AND comment_id IS NULL AND set_name <> ''
+					AND (draft = 0 OR id IN (SELECT value FROM json_each(?)))
+				GROUP BY set_name, version HAVING COUNT(*) > 1)`, issueID, list).Scan(&twice); err != nil {
+			return wrap(err, "compare the files of issue %d", issueID)
+		}
+		if twice {
+			return fmt.Errorf("claim drafts for issue %d: %w", issueID, ErrDuplicateVersion)
+		}
+		_, err := w.q.ExecContext(ctx, `
+			UPDATE attachments SET draft = 0 WHERE id IN (SELECT value FROM json_each(?))`, list)
+		return wrap(err, "claim drafts for issue %d", issueID)
+	})
+}
+
+// checkDrafts returns [ErrNotDraft] unless every id is a draft on the issue. The
+// list has the same ids as JSON. It runs before a claim, so that a failed one
+// changes nothing even if the caller goes on to commit.
+func (w *Writer) checkDrafts(ctx context.Context, issueID int64, ids []int64, list string) error {
+	rows, err := w.q.QueryContext(ctx, `
+		SELECT id FROM attachments
+		WHERE draft = 1 AND issue_id = ? AND id IN (SELECT value FROM json_each(?))`, issueID, list)
+	drafts, err := collect(rows, err, scanID)
+	if err != nil {
+		return wrap(err, "find drafts")
+	}
+	for _, id := range ids {
+		if !slices.Contains(drafts, id) {
+			return fmt.Errorf("attachment %d: %w", id, ErrNotDraft)
+		}
+	}
+	return nil
 }
 
 // DeleteAttachment deletes the record of an attachment, or returns

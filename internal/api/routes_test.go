@@ -58,14 +58,17 @@ func TestIssues(t *testing.T) {
 	e := newEnv(t, testLimit)
 	e.project("audio")
 	e.project("core")
+	e.labels(1, "dsp", "음향")
 	var d issueDetail
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"피아노 울림","body":"**여운**이 짧다","labels":[" DSP ","dsp","음향"],"repo_ref":"engine@main"}`).into(201, &d)
 	if d.ProjectSlug != "audio" || d.Author != "human" || d.AgentName != "" || d.Status != "open" || d.Title != "피아노 울림" ||
-		d.Body != "**여운**이 짧다" || !slices.Equal(d.Labels, []string{"dsp", "음향"}) || d.RepoRef != "engine@main" || d.WaitingOn != "agent" {
+		d.Body != "**여운**이 짧다" || !slices.Equal(d.Labels, []issueLabel{{"dsp", "#123456", ""}, {"음향", "#123456", ""}}) || d.RepoRef != "engine@main" || d.WaitingOn != "agent" {
 		t.Errorf("got %+v", d)
 	}
 	e.json("POST", "/api/issues", `{"project_id":2,"title":"Alpha 100% done"}`).into(201, &d)
 	e.json("PATCH", "/api/issues/2", `{"status":"closed"}`).into(200, &d)
+
+	e.json("PATCH", "/api/issues/2", `{"assignee":"human"}`).into(200, &d)
 
 	for query, want := range map[string][]int64{
 		"":                                 {2, 1},
@@ -78,6 +81,10 @@ func TestIssues(t *testing.T) {
 		"?q=%EC%97%AC%EC%9A%B4":            {1}, // 여운, in the body
 		"?q=100%25":                        {2},
 		"?q=nothing":                       {},
+		"?assignee=agent":                  {1},
+		"?assignee=human":                  {2},
+		"?assignee=":                       {2, 1},
+		"?assignee=human&project_id=1":     {},
 		"?project_id=1&status=open&q=":     {1},
 		"?project_id=2&status=open&label=": {},
 	} {
@@ -96,7 +103,8 @@ func TestIssues(t *testing.T) {
 	for query, text := range map[string]string{
 		"?project_id=0": "project_id", "?project_id=": "project_id", "?project_id=-1": "project_id", "?project_id=1.0": "project_id",
 		"?project_id=x": "project_id", "?project_id=%2B1": "project_id", "?project_id=99999999999999999999": "project_id",
-		"?status=done": "status", "?state=open": "Unknown filter", "?status=open&status=closed": "only once",
+		"?status=done": "status", "?assignee=gpt": "assignee", "?assignee=human&assignee=agent": "only once",
+		"?state=open": "label, assignee or q", "?status=open&status=closed": "only once",
 		"?q=%zz": "encoded", "?q=%FF": "UTF-8",
 	} {
 		e.get("/api/issues"+query).refused(400, text)
@@ -106,25 +114,48 @@ func TestIssues(t *testing.T) {
 	e.json("POST", "/api/issues", `{"project_id":0,"title":"x"}`).refused(400, "project_id must be")
 	e.json("POST", "/api/issues", `{"project_id":99,"title":"x"}`).refused(404, "no project 99")
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"  "}`).refused(400, "title")
+	e.json("POST", "/api/issues", `{"project_id":2,"title":"x","labels":["dsp"]}`).refused(400, "Use: accessibility, bug,")
+	e.json("POST", "/api/issues", `{"project_id":1,"title":"x","assignee":"gpt"}`).refused(400, "assignee")
+	e.json("POST", "/api/issues", `{"project_id":1,"title":"x","assignee":null}`).refused(400, "null")
+}
+
+func TestNewIssuesAreAssignedToAnAgentByDefault(t *testing.T) {
+	e := newEnv(t, testLimit)
+	e.project("audio")
+	for rest, want := range map[string]db.Assignee{
+		``: "agent", `,"assignee":""`: "", `,"assignee":"human"`: "human", `,"assignee":"agent"`: "agent",
+	} {
+		issue := `{"project_id":1,"title":"x"` + rest + `}`
+		for how, r := range map[string]reply{
+			"JSON": e.json("POST", "/api/issues", issue), "form": e.newIssueForm(field("issue", issue)),
+		} {
+			var d issueDetail
+			if r.into(201, &d); d.Assignee != want {
+				t.Errorf("%s %s: assigned to %q, want %q", how, issue, d.Assignee, want)
+			}
+		}
+	}
 }
 
 func TestPatchTellsMissingFromEmpty(t *testing.T) {
 	e := newEnv(t, testLimit)
 	e.project("audio")
+	e.labels(1, "a", "b")
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"제목","body":"내용","labels":["a","b"],"repo_ref":"r"}`)
 	var d issueDetail
 	e.json("PATCH", "/api/issues/1", `{"title":"새 제목"}`).into(200, &d)
-	if d.Title != "새 제목" || d.Body != "내용" || len(d.Labels) != 2 || d.RepoRef != "r" || d.Status != "open" {
+	if d.Title != "새 제목" || d.Body != "내용" || len(d.Labels) != 2 || d.RepoRef != "r" || d.Status != "open" || d.Assignee != "agent" {
 		t.Errorf("missing fields changed: %+v", d)
 	}
-	e.json("PATCH", "/api/issues/1", `{"body":"","labels":[],"repo_ref":""}`).into(200, &d)
-	if d.Title != "새 제목" || d.Body != "" || len(d.Labels) != 0 || d.RepoRef != "" {
+	e.json("PATCH", "/api/issues/1", `{"body":"","labels":[],"repo_ref":"","assignee":""}`).into(200, &d)
+	if d.Title != "새 제목" || d.Body != "" || len(d.Labels) != 0 || d.RepoRef != "" || d.Assignee != "" {
 		t.Errorf("empty fields were ignored: %+v", d)
 	}
 	for body, text := range map[string]string{
 		`{}`: "nothing to change", `{"title":""}`: "title", `{"status":""}`: "status", `{"status":"done"}`: "status",
 		`{"status":"review"}`: "Only an agent", `{"title":null}`: "null", `{"labels":null}`: "null", `{"labels":[null]}`: "null",
-		`{"author":"agent"}`: `unknown field "author"`,
+		`{"author":"agent"}`: `unknown field "author"`, `{"assignee":"gpt"}`: "assignee", `{"assignee":null}`: "null",
+		`{"labels":["c"]}`: `no label "c"`, `{"attachment_ids":[]}`: "nothing to change", `{"expected_body":""}`: "nothing to change",
 	} {
 		e.json("PATCH", "/api/issues/1", body).refused(400, text)
 	}
@@ -250,11 +281,18 @@ func TestAddresses(t *testing.T) {
 		e.json("PATCH", "/api/issues/"+id, `{"title":"x"}`).refused(400, "positive whole number")
 		e.json("POST", "/api/issues/"+id+"/comments", `{"body":"x"}`).refused(400, "positive whole number")
 		e.json("POST", "/api/issues/"+id+"/verdict", `{}`).refused(400, "positive whole number")
-		e.send("DELETE", "/api/projects/"+id, nil).refused(400, "positive whole number")
+		e.json("PATCH", "/api/comments/"+id, `{"body":"x"}`).refused(400, "positive whole number")
+		e.json("PATCH", "/api/projects/"+id, `{"name":"x"}`).refused(400, "positive whole number")
+		e.json("PATCH", "/api/labels/"+id, `{"name":"x"}`).refused(400, "positive whole number")
+		e.json("POST", "/api/projects/"+id+"/labels", `{"name":"x","colour":"#000000"}`).refused(400, "positive whole number")
+		e.get("/api/projects/"+id+"/labels").refused(400, "positive whole number")
+		for _, path := range []string{"/api/projects/", "/api/issues/", "/api/labels/"} {
+			e.send("DELETE", path+id, nil).refused(400, "positive whole number")
+		}
 		e.upload(id, file("a.png", "x")).refused(400, "positive whole number")
 	}
 	for _, tc := range [][2]string{
-		{"PUT", "/api/issues/1"}, {"DELETE", "/api/issues/1"}, {"DELETE", "/api/projects"}, {"GET", "/api/projects/1"},
+		{"PUT", "/api/issues/1"}, {"DELETE", "/api/comments/1"}, {"GET", "/api/labels/1"}, {"POST", "/api/refs"}, {"DELETE", "/api/projects"}, {"GET", "/api/projects/1"},
 		{"GET", "/api/issues/1/comments"}, {"POST", "/api/media/1"}, {"GET", "/api/issues/"}, {"GET", "/api/issues/1/nope"},
 	} {
 		e.send(tc[0], tc[1], nil).refused(404, "Nothing here")

@@ -2,6 +2,8 @@ package api
 
 import (
 	"io"
+	"iter"
+	"mime"
 	"mime/multipart"
 	"net/http"
 
@@ -30,12 +32,12 @@ func (s *service) upload(r *http.Request) (any, error) {
 			return nil, badRequest(`Attach a file, in the field "file".`)
 		}
 		if err != nil {
-			return nil, badRequest("The upload isn't a valid form, or it stopped early. Try again.")
+			return nil, brokenForm()
 		}
 		name := part.FormName()
 		if name == "file" {
 			if u.Filename = part.FileName(); u.Filename == "" {
-				return nil, badRequest(`The field "file" must be a file with a name.`)
+				return nil, namelessFile()
 			}
 			a, err := s.board.Upload(r.Context(), id, u, lastPart{part, form})
 			return attachmentJSON(a), err
@@ -66,6 +68,70 @@ func (s *service) upload(r *http.Request) (any, error) {
 			return nil, badRequest("Unknown field %q. Use draft, set, version and file.", name)
 		}
 	}
+}
+
+func isForm(r *http.Request) bool {
+	t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return t == "multipart/form-data"
+}
+
+// issueForm reads the first field of a new issue's form, which is the issue as
+// JSON. The files after it are read only when the board asks for them.
+func issueForm(r *http.Request, in *newIssue) (iter.Seq2[board.NewFile, error], error) {
+	form, err := r.MultipartReader()
+	if err != nil {
+		return nil, badRequest("The form can't be read, because its content type has no boundary.")
+	}
+	part, err := form.NextPart()
+	switch {
+	case err == io.EOF:
+		return nil, badRequest(`Send the issue as JSON, in the field "issue".`)
+	case err != nil:
+		return nil, brokenForm()
+	case part.FormName() != "issue":
+		return nil, badRequest(`The field "issue" must come first, not %q.`, part.FormName())
+	}
+	if err := decodeJSON(part, in); err != nil {
+		return nil, err
+	}
+	return formFiles(form), nil
+}
+
+// formFiles returns the rest of a form, where every field must be a file. A
+// problem ends the list with an error, so the board creates nothing.
+func formFiles(form *multipart.Reader) iter.Seq2[board.NewFile, error] {
+	return func(yield func(board.NewFile, error) bool) {
+		for {
+			part, err := form.NextPart()
+			switch {
+			case err == io.EOF:
+				return
+			case err != nil:
+				err = brokenForm()
+			case part.FormName() == "issue":
+				err = badRequest(`The field "issue" is there twice.`)
+			case part.FormName() != "file":
+				err = badRequest("Unknown field %q. Use issue, then file.", part.FormName())
+			case part.FileName() == "":
+				err = namelessFile()
+			}
+			if err != nil {
+				yield(board.NewFile{}, err)
+				return
+			}
+			if !yield(board.NewFile{Filename: part.FileName(), Content: part}, nil) {
+				return
+			}
+		}
+	}
+}
+
+func brokenForm() error {
+	return badRequest("The upload isn't a valid form, or it stopped early. Try again.")
+}
+
+func namelessFile() error {
+	return badRequest(`The field "file" must be a file with a name.`)
 }
 
 // lastPart reads the file and then checks that the form ends there. A problem

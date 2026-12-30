@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -131,6 +132,19 @@ func (e *env) project(slug string) project {
 	return p
 }
 
+// labels adds labels to a project, besides the default ones.
+func (e *env) labels(projectID int64, names ...string) {
+	e.t.Helper()
+	for _, name := range names {
+		var l label
+		e.json("POST", fmt.Sprintf("/api/projects/%d/labels", projectID), `{"name":"`+name+`","colour":"#123456"}`).into(201, &l)
+	}
+}
+
+func labelNames(labels []issueLabel) []string {
+	return each(labels, func(l issueLabel) string { return l.Name })
+}
+
 // issue creates a project and an issue. Both have id 1 in a new board.
 func (e *env) issue() issueDetail {
 	e.t.Helper()
@@ -185,6 +199,12 @@ func (p part) header() string {
 func (e *env) upload(issue string, parts ...part) reply {
 	e.t.Helper()
 	return e.send("POST", "/api/issues/"+issue+"/attachments", strings.NewReader(form(parts...)), "Content-Type", formType)
+}
+
+// newIssueForm creates an issue with a form.
+func (e *env) newIssueForm(parts ...part) reply {
+	e.t.Helper()
+	return e.send("POST", "/api/issues", strings.NewReader(form(parts...)), "Content-Type", formType)
 }
 
 func (e *env) uploaded(parts ...part) attachment {

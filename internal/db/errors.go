@@ -19,8 +19,10 @@ var (
 	// ErrDuplicateVersion means that a comment would have two attachments with
 	// the same set and version. It doesn't match ErrConflict.
 	ErrDuplicateVersion = errors.New("two attachments have the same set and version")
+	// ErrUnknownLabel means that an issue's project doesn't have a label.
+	ErrUnknownLabel = errors.New("the project doesn't have this label")
 	// ErrNotDraft means that an attachment can't be claimed because it isn't a
-	// draft on the comment's issue.
+	// draft on the issue.
 	ErrNotDraft = errors.New("not a draft on this issue")
 	// ErrNewerSchema means that a later version of the program upgraded the
 	// database.

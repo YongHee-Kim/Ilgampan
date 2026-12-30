@@ -25,6 +25,7 @@ type IssueFilter struct {
 	Project   string // A slug, as agents use. An unknown one is an error.
 	Status    db.Status
 	Label     string
+	Assignee  db.Assignee
 	Query     string // Text to find in the title or body
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means all
@@ -42,12 +43,20 @@ type IssueDetail struct {
 	Comments []db.Comment // Oldest first, never nil
 	// Omitted is how many comments CommentRange.Latest left out.
 	Omitted int
+	// Edited has the ids of the comments up to CommentRange.AfterID that were
+	// edited after the last of them was posted.
+	Edited []int64
 	// Attachments has the files of Comments and, unless AfterID is set, those of
 	// the issue body. They are in id order, without drafts, and never nil.
 	Attachments []Attachment
 	// MediaDir is the absolute path of the folder with the files, each under its
 	// Attachment.StoredName. It doesn't exist until the issue has a file.
 	MediaDir string
+
+	// These are only for the page, so they are nil unless all comments were
+	// asked for.
+	Events      []db.IssueEvent // Oldest first
+	MentionedIn []IssueRef      // Other issues that mention this one, by number
 }
 
 // Projects returns all projects by name, with their issue counts.
@@ -63,6 +72,7 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 	if f.Status != "" {
 		c.status(f.Status)
 	}
+	c.assignee(f.Assignee)
 	if f.Limit < 0 {
 		c.fail("The limit can't be negative.")
 	}
@@ -87,6 +97,7 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 			ProjectID: f.ProjectID,
 			Status:    f.Status,
 			Label:     strings.ToLower(f.Label),
+			Assignee:  f.Assignee,
 			Query:     strings.TrimSpace(f.Query),
 			Inbox:     f.Inbox,
 			Limit:     f.Limit,
@@ -122,6 +133,19 @@ func (b *Board) readIssue(ctx context.Context, r *db.Reader, id int64, cr Commen
 		d.Omitted = len(d.Comments) - cr.Latest
 		d.Comments = d.Comments[d.Omitted:]
 	}
+	if cr.AfterID > 0 {
+		if d.Edited, err = r.EditedComments(ctx, id, cr.AfterID); err != nil {
+			return IssueDetail{}, err
+		}
+	}
+	if cr == (CommentRange{}) {
+		if d.Events, err = r.ListIssueEvents(ctx, id); err != nil {
+			return IssueDetail{}, err
+		}
+		if d.MentionedIn, err = mentionedIn(ctx, r, id); err != nil {
+			return IssueDetail{}, err
+		}
+	}
 	files, err := r.ListAttachments(ctx, id)
 	if err != nil {
 		return IssueDetail{}, err
@@ -153,6 +177,11 @@ func (b *Board) OpenMedia(ctx context.Context, id int64) (Attachment, *os.File, 
 		return Attachment{}, nil, fmt.Errorf("open attachment %d: %w", id, err)
 	}
 	return newAttachment(a), f, nil
+}
+
+func getProject(ctx context.Context, r *db.Reader, id int64) (db.Project, error) {
+	p, err := r.GetProject(ctx, id)
+	return p, orNotFound(err, "There is no project %d.", id)
 }
 
 func getIssue(ctx context.Context, r *db.Reader, id int64) (db.Issue, error) {
