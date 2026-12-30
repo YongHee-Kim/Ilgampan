@@ -229,3 +229,24 @@ func TestShutdownWithStalledUpload(t *testing.T) {
 		t.Errorf("%d unfinished files are left", n)
 	}
 }
+
+// A newer version upgrades the database when it opens it. If an older one is
+// running, it must stop before that.
+func TestSecondCopyDoesNotOpenTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := board.LockFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, _, err := openBoard(dir, 1000, events.NewHub()); err == nil || !strings.Contains(err.Error(), "already using") {
+		t.Errorf("got %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "board.lock" {
+		t.Errorf("the refused copy changed the folder: %v", entries)
+	}
+}

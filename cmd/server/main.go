@@ -85,15 +85,12 @@ func run(opts options) error {
 		return err
 	}
 	// Listen before touching the data, so that a second copy started by mistake
-	// stops here.
+	// stops here. On another port, the folder's lock stops it.
 	ln, err := listen(opts.port)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return fmt.Errorf("creating the data folder: %w", err)
-	}
 
 	hub := events.NewHub()
 	b, closeBoard, err := openBoard(dataDir, opts.maxUploadMB<<20, hub)
@@ -123,24 +120,33 @@ func run(opts options) error {
 	return serve(ctx, ln, handler, hub)
 }
 
-// openBoard opens the database and the board in dataDir. Call the returned
-// function when no request is using them any more.
+// openBoard locks dataDir and opens the database and the board in it. Call the
+// returned function when no request is using them any more.
 func openBoard(dataDir string, maxFileBytes int64, hub *events.Hub) (*board.Board, func(), error) {
 	ctx := context.Background()
+	// First, because opening the database may upgrade it, and an older copy of
+	// the program may be using it.
+	lock, err := board.LockFolder(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
 	d, err := db.Open(ctx, filepath.Join(dataDir, "board.db"), time.Now)
 	if err != nil {
+		lock.Close()
 		return nil, nil, err
 	}
 	b, err := board.Open(ctx, board.Config{
-		DB: d, Events: hub, DataDir: dataDir, MaxFileBytes: maxFileBytes, Now: time.Now,
+		DB: d, Events: hub, DataDir: dataDir, MaxFileBytes: maxFileBytes, Now: time.Now, Lock: lock,
 	})
 	if err != nil {
 		d.Close()
+		lock.Close()
 		return nil, nil, err
 	}
 	return b, func() {
-		// The board uses the database, so it closes first.
-		if err := errors.Join(b.Close(), d.Close()); err != nil {
+		// The board uses the database, so it closes first. The lock is last, when
+		// nothing in the folder is in use any more.
+		if err := errors.Join(b.Close(), d.Close(), lock.Close()); err != nil {
 			log.Printf("Closing the board: %v", err)
 		}
 	}, nil

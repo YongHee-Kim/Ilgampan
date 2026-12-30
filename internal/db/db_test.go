@@ -148,9 +148,10 @@ func TestOpenRefusesNewerVersion(t *testing.T) {
 }
 
 func TestFailedMigrationIsUndone(t *testing.T) {
-	d, _ := openTest(t)
-	steps := []string{migration1, "CREATE TABLE extra (x); SELECT * FROM missing;"}
-	if err := migrate(t.Context(), d.pool, steps); err == nil {
+	path := filepath.Join(t.TempDir(), "board.db")
+	d := openAt(t, path, time.Now)
+	steps := []string{migration1, "CREATE TABLE extra (x);", "SELECT * FROM missing;"}
+	if err := migrate(t.Context(), d.pool, path, time.Now, steps); err == nil {
 		t.Fatal("want an error")
 	}
 	if v := userVersion(t, d); v != 1 {
@@ -161,8 +162,8 @@ func TestFailedMigrationIsUndone(t *testing.T) {
 	if n != 0 {
 		t.Error("the failed step left a table behind")
 	}
-	steps[1] = "CREATE TABLE extra (x);"
-	if err := migrate(t.Context(), d.pool, steps); err != nil {
+	steps = steps[:2]
+	if err := migrate(t.Context(), d.pool, path, time.Now, steps); err != nil {
 		t.Fatal(err)
 	}
 	if v := userVersion(t, d); v != 2 {

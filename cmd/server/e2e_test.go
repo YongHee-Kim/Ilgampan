@@ -121,6 +121,22 @@ func (p *program) kill() {
 	<-p.exited
 }
 
+// stop ends the program from the console and waits for it. Ctrl+Break reaches a
+// program in the same way as Ctrl+C, but unlike Ctrl+C it can be sent to one
+// program alone.
+func (p *program) stop() {
+	p.Helper()
+	generate := syscall.NewLazyDLL("kernel32.dll").NewProc("GenerateConsoleCtrlEvent")
+	if ok, _, err := generate.Call(syscall.CTRL_BREAK_EVENT, uintptr(p.cmd.Process.Pid)); ok == 0 {
+		p.Skipf("this test runs without a console: %v", err)
+	}
+	select {
+	case <-p.exited:
+	case <-time.After(shutdownTimeout):
+		p.Fatal("the program didn't stop, although only an event stream was open")
+	}
+}
+
 // send sends a request and decodes the JSON answer into v, unless v is nil.
 func (p *program) send(status int, v any, method, path, contentType string, body io.Reader, headers ...string) []byte {
 	p.Helper()
@@ -433,24 +449,40 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// Ctrl+Break reaches a program in the same way as Ctrl+C, but unlike Ctrl+C it
-// can be sent to one program alone.
 func TestProgramStopsFromTheConsole(t *testing.T) {
 	t.Parallel()
 	p := startProgram(t)
 	events := p.listen(t.Context())
 	waitForLine(t, events, ": connected")
 
-	generate := syscall.NewLazyDLL("kernel32.dll").NewProc("GenerateConsoleCtrlEvent")
-	if ok, _, err := generate.Call(syscall.CTRL_BREAK_EVENT, uintptr(p.cmd.Process.Pid)); ok == 0 {
-		t.Skipf("this test runs without a console: %v", err)
-	}
-	select {
-	case <-p.exited:
-	case <-time.After(shutdownTimeout):
-		t.Fatal("the program didn't stop, although only an event stream was open")
-	}
+	p.stop()
 	if code := p.cmd.ProcessState.ExitCode(); code != 0 || !strings.Contains(p.log.String(), "Stopped.") {
 		t.Errorf("exit code %d", code)
+	}
+}
+
+// An open page keeps its connections when the board stops, and Windows then
+// remembers them for a while. The board must start again at once all the same.
+func TestProgramRestartsWithAPageOpen(t *testing.T) {
+	t.Parallel()
+	p := startProgram(t)
+	for _, how := range []string{"stopped", "killed"} {
+		for _, path := range []string{"/api/health", "/api/events"} {
+			conn, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", p.port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close() // Only at the end, whatever the board does.
+			fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", path, p.port)
+			if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || !strings.Contains(line, "200") {
+				t.Fatalf("%s: %q, %v", path, line, err)
+			}
+		}
+		if how == "killed" {
+			p.kill()
+		} else {
+			p.stop()
+		}
+		p.start() // Fails if the program ends, for example because of the port.
 	}
 }

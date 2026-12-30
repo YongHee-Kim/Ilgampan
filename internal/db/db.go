@@ -49,8 +49,10 @@ type querier interface {
 }
 
 // Open opens the database file at path, creating it if needed, and applies any
-// missing migrations. The folder must already exist. The now function supplies
-// the timestamps; pass [time.Now] outside tests.
+// missing migrations. Before it upgrades an existing database, it saves a backup
+// beside it and logs where. The folder must already exist, and the caller must
+// make sure that no other program is using it. The now function supplies the
+// timestamps; pass [time.Now] outside tests.
 //
 // It returns an error matching [ErrNewerSchema] if a later version of the
 // program has already upgraded the file.
@@ -65,7 +67,7 @@ func Open(ctx context.Context, path string, now func() time.Time) (*DB, error) {
 	}
 	err = connect(ctx, pool)
 	if err == nil {
-		err = migrate(ctx, pool, migrations)
+		err = migrate(ctx, pool, path, now, migrations)
 	}
 	if err != nil {
 		pool.Close()

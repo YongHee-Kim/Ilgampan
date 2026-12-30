@@ -23,13 +23,17 @@ import (
 	"ilgampan/internal/events"
 )
 
-// Config is what a board is built from. All fields are required.
+// Config is what a board is built from. All fields except Lock are required.
 type Config struct {
 	DB           *db.DB
 	Events       *events.Hub
 	DataDir      string           // Media is stored in its "media" folder.
 	MaxFileBytes int64            // Largest size of one file.
 	Now          func() time.Time // Use the same clock as for the database.
+
+	// Lock is optional. A caller that has locked DataDir already passes the lock
+	// here and closes it after the board. Otherwise, the board locks the folder.
+	Lock *FolderLock
 }
 
 // Board applies the rules. It is safe for concurrent use.
@@ -39,11 +43,11 @@ type Board struct {
 	now      func() time.Time
 	maxBytes int64
 
-	dataDir  string   // Absolute path of data
-	mediaDir string   // Absolute path of media
-	lock     *os.File // Held until Close, so that no other board uses dataDir
-	data     *os.Root // Only used to move files from media to orphans
-	media    *os.Root // Every file the board writes or serves is opened here
+	dataDir  string      // Absolute path of data
+	mediaDir string      // Absolute path of media
+	lock     *FolderLock // Held until Close. Nil if the caller has the lock.
+	data     *os.Root    // Only used to move files from media to orphans
+	media    *os.Root    // Every file the board writes or serves is opened here
 
 	// filing is held while attachment rows are added and their files moved into
 	// place, until a failure has been undone. SQLite gives the ids of a rolled
@@ -54,6 +58,41 @@ type Board struct {
 	// afterCheck runs between checking an agent's files and copying them, so
 	// that tests can change a file in between. Nil outside tests.
 	afterCheck func()
+}
+
+// FolderLock keeps every other board away from a data folder until it is closed.
+// It also ends when the program ends in any way.
+type FolderLock struct {
+	file *os.File
+	dir  string // Absolute path of the folder
+}
+
+// LockFolder locks the data folder, creating it if needed. Call it before
+// opening the database in the folder, because that may upgrade the database.
+//
+// If another board has the lock, even in another process, LockFolder fails at
+// once with an [*Error] of KindConflict and changes nothing.
+func LockFolder(dataDir string) (*FolderLock, error) {
+	dir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the data folder: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create the data folder: %w", err)
+	}
+	f, err := lockFile(filepath.Join(dir, "board.lock"))
+	if errors.Is(err, errLocked) {
+		return nil, problem(KindConflict, err, "Another copy of the board is already using the data folder %s.", dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock the data folder: %w", err)
+	}
+	return &FolderLock{file: f, dir: dir}, nil
+}
+
+// Close lets another board use the folder.
+func (l *FolderLock) Close() error {
+	return l.file.Close()
 }
 
 // Open creates the media folder if needed and tidies it. It removes unfinished
@@ -80,16 +119,13 @@ func Open(ctx context.Context, c Config) (_ *Board, err error) {
 			b.Close()
 		}
 	}()
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create the data folder: %w", err)
-	}
 	// Nothing else in the folder may be touched before this.
-	b.lock, err = lockFile(filepath.Join(dataDir, "board.lock"))
-	if errors.Is(err, errLocked) {
-		return nil, problem(KindConflict, err, "Another copy of the board is already using the data folder %s.", dataDir)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("lock the data folder: %w", err)
+	if c.Lock == nil {
+		if b.lock, err = LockFolder(dataDir); err != nil {
+			return nil, err
+		}
+	} else if c.Lock.dir != dataDir {
+		return nil, fmt.Errorf("board: the lock is for %s, not for %s", c.Lock.dir, dataDir)
 	}
 	if err := os.MkdirAll(b.mediaDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create the media folder: %w", err)
@@ -106,8 +142,8 @@ func Open(ctx context.Context, c Config) (_ *Board, err error) {
 	return b, nil
 }
 
-// Close releases the data folder, so that another board can use it. It doesn't
-// close the database or the hub.
+// Close releases the data folder, so that another board can use it, unless the
+// caller has the lock. It doesn't close the database or the hub.
 func (b *Board) Close() error {
 	var errs []error
 	if b.media != nil {
