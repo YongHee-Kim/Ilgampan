@@ -41,6 +41,16 @@ The board must be running when an agent uses it. Agents already know how to use 
 * **Post work:** "Post this for review on the board, in project akbo. Put the old and new sounds in one set, and add a checklist."
 * **Pick up feedback:** "Check the board's inbox and work on what you find."
 
+## Manage Projects & Issues
+
+* **Project settings:** open a project and click **Settings** in the header or sidebar to rename it, set its repository link (web URLs appear as a link above the issue list), manage its labels (name, colour, description, and usage count), or delete it under **Danger zone**.
+* **Labels:** every project starts with GitHub's ten default labels. Labels are picked with a searchable picker and shown with readable colours in light and dark mode.
+* **Issue list:** use **Open** and **Closed** tabs with counts, plus menus for status, assignee (**User**, **GPT**, or **Unassigned**), label, and sorting. Filters stay in the URL so links and Back work.
+* **New issue:** click **New issue** to open the full page with a Markdown editor, **Write**/**Preview** tabs, formatting toolbar, inline picture paste/drop, file attachments, assignee (defaults to **GPT**), label picker, and a saved draft.
+* **Issue page:** assignee, labels, status, project, branch, **Mentioned in** links, and **Delete issue** sit in the right side column (below the title on narrow screens). The description uses the same box as comments and supports ticking task-list checkboxes directly.
+* **Comments & history:** **Close issue** / **Reopen** sits beside **Comment** and posts any written text first. Your own non-verdict comments can be edited (marked *edited*). Every comment has **Copy link** and **Quote reply**. Changes to status, title, assignee, and labels appear as compact lines in the timeline.
+* **Issue references:** type `#` in any editor for issue suggestions. Hovering or focusing `#42` shows a preview card; a reference alone in a list item expands to show its status and title.
+
 ## Review
 
 1. Open an issue under **To review**.

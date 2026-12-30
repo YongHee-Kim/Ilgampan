@@ -15,16 +15,27 @@ Exact shapes shared by the Go backend, the Svelte frontend and the mock server. 
 type Status = "open" | "in_progress" | "review" | "closed";
 type Author = "human" | "agent";
 type Verdict = "" | "green" | "amber" | "red";
+type Assignee = "" | "human" | "agent";
+type EventKind = "status" | "title" | "assignee" | "label_added" | "label_removed";
 
 interface Project {
   id: number; slug: string; name: string; repo_tag: string; created_at: string;
   counts: Record<Status, number>;
 }
 
+interface IssueLabel {
+  name: string; colour: string; description: string;
+}
+
+interface Label {
+  id: number; project_id: number; name: string; colour: string; description: string;
+  issue_count: number;
+}
+
 interface IssueSummary {
   id: number; project_id: number; project_slug: string;
   author: Author; agent_name: string;
-  title: string; status: Status; labels: string[]; repo_ref: string;
+  title: string; status: Status; labels: IssueLabel[]; assignee: Assignee; repo_ref: string;
   created_at: string; updated_at: string;
   comment_count: number; attachment_count: number;   // Drafts are not counted
   latest_verdict: Verdict;
@@ -35,12 +46,26 @@ interface IssueDetail extends IssueSummary {
   body: string;
   comments: Comment[];        // Oldest first
   attachments: Attachment[];  // By id, without drafts
+  events: IssueEvent[];       // Oldest first
+  mentioned_in: IssueRef[];   // Other issues that mention this one as #42
+}
+
+interface IssueEvent {
+  id: number; author: Author; agent_name: string; created_at: string;
+  kind: EventKind; old: string; new: string;         // For labels, name is in old or new
+}
+
+interface IssueRef {
+  id: number; title: string; status: Status; project_slug: string;
+  labels: IssueLabel[]; author: Author; agent_name: string; created_at: string;
+  excerpt: string;            // Start of the description as plain text, up to 160 characters
 }
 
 interface Comment {
   id: number; author: Author; agent_name: string;
   kind: "note" | "review_request" | "feedback";
-  body: string; verdict: Verdict; review_id: number | null; created_at: string;
+  body: string; verdict: Verdict; review_id: number | null;
+  created_at: string; edited_at: string;             // "" if never edited
   checklist: ChecklistItem[]; // Only on review_request
 }
 
@@ -71,23 +96,38 @@ interface WebPlayer {
 | :--- | :--- | :--- |
 | `GET /api/projects` | | `Project[]`, by name |
 | `POST /api/projects` | `{slug, name, repo_tag?}` | `Project`. 409 if the slug exists |
+| `PATCH /api/projects/{id}` | Any of `{name, repo_tag}` | `Project` |
 | `DELETE /api/projects/{id}` | | 204 |
-| `GET /api/issues` | `project_id?`, `status?`, `label?`, `q?` | `IssueSummary[]`, latest `updated_at` first |
-| `POST /api/issues` | `{project_id, title, body?, labels?, repo_ref?}` | `IssueDetail` |
+| `GET /api/projects/{id}/labels` | | `Label[]`, by name |
+| `POST /api/projects/{id}/labels` | `{name, colour, description?}` | `Label`. 409 if the name exists |
+| `PATCH /api/labels/{id}` | Any of `{name, colour, description}` | `Label`. Renaming updates every issue |
+| `DELETE /api/labels/{id}` | | 204. Removes it from its issues |
+| `GET /api/issues` | `project_id?`, `status?`, `assignee?`, `label?`, `q?` | `IssueSummary[]`, latest `updated_at` first |
+| `POST /api/issues` | `{project_id, title, body?, labels?, assignee?, repo_ref?}` | `IssueDetail` |
+| `POST /api/issues` as a form | `issue` (the JSON above), then any number of `file` | `IssueDetail`. See below |
 | `GET /api/issues/{id}` | | `IssueDetail` |
-| `PATCH /api/issues/{id}` | Any of `{title, status, labels, repo_ref, body}` | `IssueDetail` |
+| `PATCH /api/issues/{id}` | Any of `{title, status, labels, assignee, repo_ref, body, attachment_ids, expected_body}` | `IssueDetail` |
+| `DELETE /api/issues/{id}` | | 204. Its files are removed from the disk |
 | `POST /api/issues/{id}/comments` | `{body, attachment_ids?}` | `Comment` |
+| `PATCH /api/comments/{id}` | `{body, attachment_ids?}` | `Comment`. 400 for an agent's comment or a verdict |
 | `POST /api/issues/{id}/verdict` | See below | `IssueDetail` |
 | `POST /api/issues/{id}/attachments` | Multipart: `file`, `draft?` (`1`), `set?`, `version?` | `Attachment` |
+| `GET /api/refs` | `ids=1,2,3` (up to 100), or `q` and `project_id?` | `IssueRef[]` |
 | `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
 | `GET /api/players` | | `WebPlayer[]` |
 | `GET /api/events` | | SSE stream |
 | `GET /api/health` | | `{"status": "ok", "max_file_bytes": 104857600}` |
 
-* `waiting_on` is `agent` if the issue is in the inbox (plan, section 5). Otherwise it is `human` if the status is `review`, or empty. The review queue therefore filters by `status=review`, not by `waiting_on`.
+* `waiting_on` is `agent` if the issue is in the inbox: either its latest comment is a human verdict, or it is not assigned to `human` and awaits an agent's reply/first answer, or the user handed it over by assigning an existing issue to `agent` (until an agent responds or it closes). Otherwise it is `human` if the status is `review`, or empty. The review queue therefore filters by `status=review`, not by `waiting_on`.
 * `latest_verdict` is the last verdict given, even if a newer review is waiting.
-* `PATCH` refuses `status: "review"` with 400 unless the issue is already in `review`. Only `post_review` starts a review.
-* A slug is 1 to 40 characters: `a-z`, `0-9` and `-`.
+* `PATCH /api/issues/{id}` refuses `status: "review"` with 400 unless the issue is already in `review`. Only `post_review` starts a review. `expected_body` alone with nothing else to change returns 400; a mismatched `expected_body` returns 409.
+* A slug is 1 to 40 characters: `a-z`, `0-9` and `-`. It cannot be changed after creation.
+* Every project starts with GitHub's ten default labels. Labels belong to a project and are sent by name (`labels: ["bug"]`); an unknown label returns 400 listing the valid ones. Colours are `#` and six lowercase hex digits.
+* An empty `assignee` query parameter on `GET /api/issues` means no filter (so unassigned issues are not filtered via the server). On `POST /api/issues`, omitting `assignee` defaults to `"agent"`; sending `""` leaves it unassigned.
+* On multipart `POST /api/issues`, `issue` must come first. `upload:1` in links or pictures is replaced with the first file's media URL; if anything fails, neither the issue nor any file is kept. In a plain JSON `POST /api/issues`, `upload:N` stays as written.
+* `PATCH /api/comments/{id}` requires `body` (even when only adding `attachment_ids`) so adding a file can't accidentally erase comment text.
+* `GET /api/refs?ids=` leaves out issues that don't exist and refuses more than 100 ids. `GET /api/refs?q=` returns up to 8 matches (numbers starting with `q`, then titles containing it, `project_id` first); an empty `q` returns the newest issues.
+* `mentioned_in` lists issues whose description or comments mention this issue as `#42` (excluding code).
 * The page reads `max_file_bytes` before each upload and refuses a larger file itself, in the server's words.
 * `q` searches titles and bodies.
 * Labels are trimmed, lowercased and without duplicates.
@@ -122,7 +162,7 @@ data: {"project_id": 1, "issue_id": 42}
 
 Draft uploads send no event. Project counts change with `issue.changed`, so refetch projects on that too.
 
-Events: `project.changed` (no `issue_id`), `issue.changed`, `comment.created` and `attachment.created`. `comment.created` also has `"kind"`, so the page can show a toast for `review_request`. Heartbeats are SSE comment lines. The client refetches after any event it cares about, and after reconnecting.
+Events: `project.changed` (no `issue_id`, also sent when project labels change), `issue.changed`, `issue.deleted` (same shape as `issue.changed`), `comment.created` and `attachment.created`. `comment.created` also has `"kind"`, so the page can show a toast for `review_request`. Heartbeats are SSE comment lines. The client refetches after any event it cares about, and after reconnecting.
 
 ## Media Types
 
