@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { addComment, ApiError } from "../lib/api";
   import { drafts } from "../lib/drafts.svelte";
-  import type { Comment } from "../lib/types";
+  import type { Attachment, Comment } from "../lib/types";
   import CommentComposerFields from "./CommentComposerFields.svelte";
   import { primaryClass } from "./IssueListShared";
 
@@ -11,9 +11,11 @@
     issueId: number;
     /** A review is waiting, and this box doesn't answer it. */
     inReview?: boolean;
+    /** Of the whole issue, for the preview. */
+    attachments?: readonly Attachment[];
     onPosted: (comment: Comment) => void;
   }
-  let { issueId, inReview = false, onPosted }: Props = $props();
+  let { issueId, inReview = false, attachments = [], onPosted }: Props = $props();
 
   const draft = untrack(() => drafts.comment(issueId));
   let error = $state("");
@@ -49,6 +51,7 @@
 >
   <CommentComposerFields
     {draft}
+    {attachments}
     label="Comment"
     placeholder={inReview ? "Add a comment without a verdict" : "Add a comment"}
     onSubmit={post}

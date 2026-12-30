@@ -24,6 +24,8 @@ export interface DraftContent {
 export interface Upload {
   key: number;
   file: File;
+  /** Stands in the text until the picture is there. Empty if the file belongs only to the list. */
+  placeholder: string;
   error: string;
   canRetry: boolean;
   abort: AbortController;
@@ -54,6 +56,11 @@ export class Draft {
   /** True while posting. */
   busy = $state(false);
   uploads = $state.raw<readonly Upload[]>([]);
+  /**
+   * Placeholders of uploads that are over, and what belongs there now: the picture, or nothing. The text field follows
+   * when it can. They are remembered after that, because undo can bring a placeholder back.
+   */
+  finished = $state.raw<ReadonlyMap<string, string>>(new Map());
   /** The names of files that the board no longer has. */
   lost = $state.raw<readonly string[]>([]);
 
@@ -89,9 +96,23 @@ export class Draft {
   get kept(): boolean {
     return this.empty || !this.store.failing;
   }
-  /** To pass to `posted` later. It never changes. */
+  /** To pass to `posted` later. It never changes, and has no placeholders. */
   get snapshot(): DraftContent {
-    return this.content;
+    return this.settled(this.content);
+  }
+  /** The text as it would be posted, but with `pending` in the place of each upload that isn't done. */
+  textWith(pending: (upload: Upload) => string): string {
+    let text = this.content.text;
+    for (const upload of this.uploads) {
+      if (!this.finished.has(upload.placeholder)) text = swapped(text, upload.placeholder, pending(upload));
+    }
+    for (const [placeholder, picture] of this.finished) text = swapped(text, placeholder, picture);
+    return text;
+  }
+
+  /** The upload with this placeholder is over. `picture` is its Markdown, or empty if there is none. */
+  finish(placeholder: string, picture: string) {
+    if (placeholder) this.finished = new Map([...this.finished, [placeholder, picture]]);
   }
 
   answer(itemId: number): Answer {
@@ -128,7 +149,7 @@ export class Draft {
       return !old || old.mark !== a.mark || old.note !== a.note;
     });
     this.change({
-      text: now.text === content.text ? "" : now.text,
+      text: this.snapshot.text === content.text ? "" : now.text,
       verdict: now.verdict === content.verdict ? "" : now.verdict,
       files: now.files.filter((f) => !gone.has(f.id)),
       answers: Object.fromEntries(answers),
@@ -165,7 +186,7 @@ export class Draft {
   follow() {
     const raw = this.store.read(this.key);
     if (raw === this.stored) return;
-    const theirs = parse(raw)?.content ?? EMPTY;
+    const theirs = this.theirs(raw);
     const merged = merge(this.base, this.content, theirs);
     this.stored = raw;
     this.base = theirs;
@@ -179,13 +200,27 @@ export class Draft {
     if (!isEmpty(next)) this.started = true;
     const raw = this.store.read(this.key);
     if (raw !== this.stored) {
-      this.content = merge(this.base, next, parse(raw)?.content ?? EMPTY);
+      this.content = merge(this.base, next, this.theirs(raw));
     }
     this.save();
   }
 
+  /** Placeholders mean nothing to another tab, or after a reload. */
+  private settled(content: DraftContent): DraftContent {
+    const text = this.textWith(() => "");
+    return text === content.text ? content : { ...content, text };
+  }
+
+  /** The storage has no placeholders. If the text there is still ours, that isn't a change. */
+  private theirs(raw: string | null): DraftContent {
+    const content = parse(raw)?.content ?? EMPTY;
+    const ours = parse(this.stored)?.content.text ?? "";
+    return content.text === ours ? { ...content, text: this.base.text } : content;
+  }
+
   private save() {
-    const raw = isEmpty(this.content) ? null : JSON.stringify({ saved: this.store.now(), ...this.content });
+    const content = this.settled(this.content);
+    const raw = isEmpty(content) ? null : JSON.stringify({ saved: this.store.now(), ...content });
     if (!this.store.write(this.key, raw)) return;
     this.stored = raw;
     this.base = raw === null ? EMPTY : this.content;
@@ -266,6 +301,24 @@ export class DraftStore {
   }
 }
 
+// Placeholders
+
+/** Where `placeholder` is in the text. If nothing takes its place, that includes the line it has for itself. */
+export function placeholderRange(text: string, placeholder: string, next: string): [from: number, to: number] | null {
+  const from = placeholder ? text.indexOf(placeholder) : -1;
+  if (from < 0) return null;
+  const to = from + placeholder.length;
+  const ownLine = (from === 0 || text[from - 1] === "\n") && text[to] === "\n";
+  return [from, !next && ownLine ? to + 1 : to];
+}
+
+export function swapped(text: string, placeholder: string, next: string): string {
+  for (let range; (range = placeholderRange(text, placeholder, next)); ) {
+    text = text.slice(0, range[0]) + next + text.slice(range[1]);
+  }
+  return text;
+}
+
 // Reading and merging
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
@@ -344,6 +397,13 @@ function browserStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/** A draft that lives only as long as whatever uses it, for text that is edited in place. */
+export function temporaryDraft(text: string): Draft {
+  const draft = new DraftStore(null).comment(0);
+  draft.text = text;
+  return draft;
 }
 
 export const drafts = new DraftStore(browserStorage());

@@ -6,7 +6,7 @@
   import type { Attachment, ChecklistItem } from "../lib/types";
   import Attachments from "./Attachments.svelte";
   import ChecklistMark from "./ChecklistMark.svelte";
-  import { insertAtCursor } from "./CommentComposerFields.svelte";
+  import { insertAtCursor, isVisit } from "./MarkdownEditorField";
   import MarkdownView from "./MarkdownView.svelte";
 
   interface Props {
@@ -30,8 +30,9 @@
   // Registered at the first use, so that until then timestamps go to the comment field.
   let field: ReturnType<typeof playback.registerField> | undefined;
   function useNote() {
+    if (isVisit()) return;
     field ??= playback.registerField((text) => {
-      if (!draft.busy) draft.setAnswer(item.id, { note: insertAtCursor(note, text) });
+      if (!draft.busy) insertAtCursor(note, text);
     });
     field.use();
   }

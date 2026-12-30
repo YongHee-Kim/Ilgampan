@@ -187,7 +187,13 @@
     </div>
   {/if}
 
-  <CommentComposerFields {draft} label="Comment on review {reviewNumber}" placeholder="What did you notice? What should change?" onSubmit={post} />
+  <CommentComposerFields
+    {draft}
+    attachments={issue.attachments}
+    label="Comment on review {reviewNumber}"
+    placeholder="What did you notice? What should change?"
+    onSubmit={post}
+  />
 
   {#if over}
     <!-- Sticky, so that it is seen at once from anywhere in a long checklist. -->

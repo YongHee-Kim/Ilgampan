@@ -123,7 +123,37 @@ it("uploads dropped files", async () => {
   const drop = transfer("drop", "dataTransfer", [png("shot.png")]);
   await fireEvent(box(), drop);
   expect(drop.defaultPrevented).toBe(true);
-  await screen.findByRole("link", { name: "shot.png" });
+  expect(upload).toHaveBeenCalledWith(4, expect.any(File), { draft: true }, expect.any(AbortSignal));
+  await waitFor(() => expect(box().value).toBe("![shot.png](/api/media/112)\n"));
+  expect(screen.queryByRole("link", { name: "shot.png" })).toBeNull();
+  await fireEvent.click(postButton());
+  expect(post).toHaveBeenCalledWith(4, { body: "![shot.png](/api/media/112)\n", attachment_ids: [112] });
+});
+
+it("lists a dropped non-image file below the text and claims it when posting", async () => {
+  const wavAttachment: Attachment = {
+    id: 115,
+    comment_id: null,
+    set: "",
+    version: "",
+    filename: "take.wav",
+    ext: ".wav",
+    mime_type: "audio/wav",
+    size_bytes: 4096,
+    media_type: "audio",
+    url: "/api/media/115",
+    created_at: "2026-12-29T21:30:00Z",
+  };
+  upload.mockResolvedValue(wavAttachment);
+  const wav = new File(["x"], "take.wav", { type: "audio/wav" });
+  const drop = transfer("drop", "dataTransfer", [wav]);
+  await fireEvent(box(), drop);
+  expect(drop.defaultPrevented).toBe(true);
+  expect(upload).toHaveBeenCalledWith(4, expect.any(File), { draft: true }, expect.any(AbortSignal));
+  await screen.findByRole("link", { name: "take.wav" });
+  expect(box().value).toBe("");
+  await fireEvent.click(postButton());
+  expect(post).toHaveBeenCalledWith(4, { body: "", attachment_ids: [115] });
 });
 
 it("inserts a timestamp at the cursor", async () => {

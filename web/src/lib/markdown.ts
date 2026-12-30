@@ -73,6 +73,21 @@ export function renderMarkdown(text: string, options: MarkdownOptions = {}): Doc
   return fragment;
 }
 
+/** The addresses of all pictures in the text, as written. Those in code don't count, because they aren't shown. */
+export function picturesIn(text: string): Set<string> {
+  const found = new Set<string>();
+  if (!text.includes("![")) return found;
+  try {
+    marked.walkTokens(marked.lexer(text), (token) => {
+      if (token.type === "image") found.add(token.href);
+    });
+  } catch {
+    // Too deeply nested, so renderMarkdown shows no pictures either.
+    found.clear();
+  }
+  return found;
+}
+
 /** Layers 2 and 3. Safe for any HTML, even if layer 1 let some through. Exported for tests. */
 export function sanitize(html: string): DocumentFragment {
   // The nodes belong to a document without a window, so no image loads before the checks below.

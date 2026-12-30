@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { ApiError, updateIssue } from "../lib/api";
+  import { picturesIn } from "../lib/markdown";
   import { issuesHref } from "../lib/router.svelte";
   import type { Attachment, IssueDetail, IssuePatch, Status } from "../lib/types";
   import Attachments from "./Attachments.svelte";
@@ -33,7 +34,13 @@
   let previous: Record<number, Attachment[]> = {};
   const filesOf = $derived.by(() => {
     const groups: Record<number, Attachment[]> = {};
-    for (const a of issue.attachments) (groups[a.comment_id ?? 0] ??= []).push(a);
+    // A picture that the text shows isn't listed again. In a set, it is still needed for comparing.
+    const shown = new Map([[0, picturesIn(issue.body)], ...issue.comments.map((c) => [c.id, picturesIn(c.body)] as const)]);
+    for (const a of issue.attachments) {
+      const owner = a.comment_id ?? 0;
+      if (a.media_type === "image" && !a.set && shown.get(owner)?.has(a.url)) continue;
+      (groups[owner] ??= []).push(a);
+    }
     return (previous = reuse(previous, groups));
   });
   const bodyFiles = $derived(filesOf[0] ?? NONE);
@@ -138,7 +145,7 @@
   </dl>
 
   <section class="mb-4 flex flex-col gap-3" aria-label="Description">
-    <IssueDetailField name="description" value={issue.body} multiline save={(body) => change({ body })}>
+    <IssueDetailField name="description" value={issue.body} multiline attachments={issue.attachments} save={(body) => change({ body })}>
       {#if issue.body}<MarkdownView text={issue.body} attachments={issue.attachments} />
       {:else}<p class="text-muted">No description.</p>{/if}
     </IssueDetailField>
@@ -162,7 +169,12 @@
     {/each}
   </ol>
 
-  <CommentComposer issueId={issue.id} inReview={issue.status === "review"} onPosted={() => onChanged()} />
+  <CommentComposer
+    issueId={issue.id}
+    inReview={issue.status === "review"}
+    attachments={issue.attachments}
+    onPosted={() => onChanged()}
+  />
 </div>
 
 <style>
