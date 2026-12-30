@@ -55,7 +55,7 @@
   };
 
   const viewKey = $derived.by(() => {
-    if (route.name === "issue") return `issue:${route.id}`;
+    if (route.name === "issue") return `issue:${route.projectSlug}/${route.number}`;
     if (route.name === "queue") return "queue";
     if (route.name === "issues") return `issues:${filterKey(route.filter)}`;
     return "";
@@ -76,7 +76,7 @@
   $effect(() => {
     const pageKey =
       route.name === "issue"
-        ? `issue:${route.id}`
+        ? `issue:${route.projectSlug}/${route.number}`
         : route.name === "issues"
           ? `issues:${filterKey(route.filter)}`
           : route.name === "new_issue"
@@ -120,7 +120,7 @@
   async function loadView(target: Route, signal: AbortSignal) {
     try {
       if (target.name === "issue") {
-        const result = await getIssue(target.id, signal);
+        const result = await getIssue(target.projectSlug, target.number, signal);
         if (!signal.aborted) issue = reuse(issue, result);
       } else if (target.name === "queue" || target.name === "issues") {
         const issues = await listIssues(serverFilterOf(target), signal);
@@ -135,14 +135,19 @@
     }
   }
 
+  /** Whether the address names this issue. */
+  const isShown = (projectSlug: string, number: number) =>
+    route.name === "issue" && route.projectSlug === projectSlug && route.number === number;
+
   function onEvent(event: BoardEvent) {
     // Status changes alter the counts beside each project.
     if (event.type === "project.changed" || event.type === "issue.changed" || event.type === "issue.deleted") projectsVersion++;
-    if (event.type === "issue.changed" || event.type === "issue.deleted") invalidateRefs([event.issue_id]);
+    if (event.type === "issue.changed" || event.type === "issue.deleted") invalidateRefs(event.project_id, [event.issue_number]);
     // If this is the issue that was deleted, the answer is a 404, which the page explains.
-    if (route.name !== "issue" || event.type === "project.changed" || event.issue_id === route.id) viewVersion++;
+    if (route.name !== "issue" || event.type === "project.changed" || isShown(event.project_slug, event.issue_number)) viewVersion++;
     if (event.type === "comment.created" && event.kind === "review_request") {
-      showToast(`New review on #${event.issue_id}`, { href: issueHref(event.issue_id) });
+      const { project_slug: slug, issue_number: number } = event;
+      showToast(`New review on ${slug} #${number}`, { href: issueHref(slug, number) });
     }
   }
 
@@ -154,7 +159,7 @@
   function onChanged(updated?: Issue) {
     if (!updated) viewVersion++;
     // The user may have moved on while it was being saved.
-    else if (route.name === "issue" && route.id === updated.id) issue = reuse(issue, updated);
+    else if (isShown(updated.project_slug, updated.number)) issue = reuse(issue, updated);
   }
 
   const queryOf = (target: Route): IssueListQuery =>
@@ -176,8 +181,10 @@
 
   const title = $derived.by(() => {
     let page = "";
-    if (route.name === "issue") page = issue?.id === route.id ? `#${route.id} ${issue.title}` : `#${route.id}`;
-    else if (route.name === "new_issue") page = "New issue";
+    if (route.name === "issue") {
+      page = `#${route.number}`;
+      if (issue?.project_slug === route.projectSlug && issue?.number === route.number) page += ` ${issue.title}`;
+    } else if (route.name === "new_issue") page = "New issue";
     else if (route.name === "project_settings") page = project ? `Settings of ${project.name}` : "Project settings";
     else if (route.name !== "not_found") page = listHeading;
     const waiting = projects.reduce((sum, p) => sum + p.counts.review, 0);
@@ -234,7 +241,7 @@
       {#if failure?.route === route}
         <p class="mb-4 rounded-md border border-fail bg-fail-soft px-3 py-2 text-fail" role="alert">
           {#if failure.missing && route.name === "issue"}
-            Issue #{route.id} doesn't exist. It may have been deleted.
+            Issue #{route.number} doesn't exist. It may have been deleted.
             <a class="underline" href="#/issues">Show all issues</a>
           {:else}
             {failure.message}
@@ -245,7 +252,7 @@
       {#if route.name === "not_found"}
         <p>This page doesn't exist. <a class="text-accent hover:underline" href="#/">Go to your reviews</a></p>
       {:else if route.name === "issue"}
-        {#if issue?.id === route.id}
+        {#if issue?.project_slug === route.projectSlug && issue?.number === route.number}
           <!-- Keyed by id, so a live update keeps a half-written comment. -->
           {#key issue.id}
             <IssueDetail
@@ -278,7 +285,7 @@
               initialProjectId={route.projectId}
               onCreated={(created) => {
                 projectsVersion++;
-                location.hash = issueHref(created.id);
+                location.hash = issueHref(created.project_slug, created.number);
               }}
               onCancel={() => (location.hash = issuesHref({ project_id: route.name === "new_issue" ? route.projectId : undefined }))}
             />

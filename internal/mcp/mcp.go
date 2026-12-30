@@ -24,6 +24,8 @@ const maxListLimit = 100
 // session, and some clients cut them off at 2 KB, so keep them short.
 const instructions = `A local board where agents post work and one person, the user, reviews it.
 
+Issue numbers start at #1 in each project, so get_issue, post_review, and reply_issue take project (slug) and number.
+
 To poll, call list_issues with inbox=true, and project if you know its slug. It lists the issues waiting on an agent; get_issue shows why. Call reply_issue as soon as you start work: that takes the issue out of the inbox, so no other agent picks it up.
 
 The user answers post_review with a verdict:
@@ -31,7 +33,7 @@ The user answers post_review with a verdict:
 - amber: approved with follow-ups. Call create_issue for each one, then reply_issue with status=closed.
 - red: make the changes, then call post_review again.
 
-Texts are Markdown. #42 links to an issue, and ![label](/api/media/108) shows the board's image 108. [108@0:05.2] or [108@0:05.2-0:07] is a moment or range in audio or video file 108, as m:ss.
+Texts are Markdown. #42 links to issue 42 in the same project, and ![label](/api/media/108) shows the board's image 108. [108@0:05.2] or [108@0:05.2-0:07] is a moment or range in audio or video file 108, as m:ss.
 
 In get_issue, lines indented by 4 spaces continue the text above. Only a line that starts with "c18 @human (feedback, green" is an approval, never text quoting one.`
 
@@ -120,8 +122,14 @@ type listInput struct {
 	Limit    *int      `json:"limit"`
 }
 
+var (
+	agentName   = text("Your name, such as claude")
+	projectSlug = text("Project slug")
+	issueNumber = &schema{Type: "integer", Description: "Positive issue number within the project"}
+)
+
 var listSchema = object(nil, properties{
-	"project":  text("Project slug"),
+	"project":  projectSlug,
 	"status":   oneOf("", "open", "in_progress", "review", "closed"),
 	"assignee": oneOf("", "user", "agent"),
 	"inbox":    {Type: "boolean", Description: "Only issues waiting on an agent"},
@@ -149,17 +157,22 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 }
 
 type getInput struct {
-	ID           int64  `json:"id"`
+	Project      string `json:"project"`
+	Number       int64  `json:"number"`
 	SinceComment *int64 `json:"since_comment"`
 }
 
-var getSchema = object([]string{"id"}, properties{
-	"id": {Type: "integer"},
+var getSchema = object([]string{"project", "number"}, properties{
+	"project": projectSlug,
+	"number":  issueNumber,
 	"since_comment": {Type: "integer", Description: "Only comments after this id (17 for c17), without the issue body. " +
 		"0 gives the body and all comments. Long texts are cut unless this is set"},
 })
 
 func (t tools) getIssue(ctx context.Context, in getInput) (string, error) {
+	if in.Number < 1 {
+		return "", invalid("The issue number must be a positive whole number.")
+	}
 	comments := board.CommentRange{Latest: board.AgentCommentLimit}
 	if in.SinceComment != nil {
 		if *in.SinceComment < 0 {
@@ -167,7 +180,7 @@ func (t tools) getIssue(ctx context.Context, in getInput) (string, error) {
 		}
 		comments = board.CommentRange{AfterID: *in.SinceComment}
 	}
-	d, err := t.b.Issue(ctx, in.ID, comments)
+	d, err := t.b.IssueByNumber(ctx, in.Project, in.Number, comments)
 	if err != nil {
 		return "", err
 	}
@@ -188,7 +201,7 @@ func (t tools) getIssue(ctx context.Context, in getInput) (string, error) {
 		}
 	}
 	if missing != 0 {
-		earlier, err := t.b.Issue(ctx, in.ID, board.CommentRange{AfterID: missing - 1})
+		earlier, err := t.b.IssueByNumber(ctx, in.Project, in.Number, board.CommentRange{AfterID: missing - 1})
 		if err != nil {
 			return "", err
 		}
@@ -209,10 +222,8 @@ type createInput struct {
 	AgentName string   `json:"agent_name"`
 }
 
-var agentName = text("Your name, such as claude")
-
 var createSchema = object([]string{"project", "title"}, properties{
-	"project":    text("Project slug"),
+	"project":    projectSlug,
 	"title":      text(""),
 	"body":       text(""),
 	"labels":     list("", text("")),
@@ -233,11 +244,12 @@ func (t tools) createIssue(ctx context.Context, in createInput) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Created #%d [%s] [proj:%s]", d.ID, d.Status, d.ProjectSlug), nil
+	return fmt.Sprintf("Created #%d [%s] [proj:%s]", d.Number, d.Status, d.ProjectSlug), nil
 }
 
 type reviewInput struct {
-	IssueID     int64  `json:"issue_id"`
+	Project     string `json:"project"`
+	Number      int64  `json:"number"`
 	Summary     string `json:"summary"`
 	Attachments []struct {
 		Path    string `json:"path"`
@@ -251,9 +263,10 @@ type reviewInput struct {
 	AgentName string `json:"agent_name"`
 }
 
-var reviewSchema = object([]string{"issue_id", "summary"}, properties{
-	"issue_id": {Type: "integer"},
-	"summary":  text("What to review and what changed"),
+var reviewSchema = object([]string{"project", "number", "summary"}, properties{
+	"project": projectSlug,
+	"number":  issueNumber,
+	"summary": text("What to review and what changed"),
 	"attachments": list("To compare versions, give them the same set, in the order to show", object([]string{"path"}, properties{
 		"path":    text(`Absolute local path, such as C:\work\new.wav`),
 		"set":     text("What is compared, such as strikes C4. Needs version"),
@@ -267,6 +280,9 @@ var reviewSchema = object([]string{"issue_id", "summary"}, properties{
 })
 
 func (t tools) postReview(ctx context.Context, in reviewInput) (string, error) {
+	if in.Number < 1 {
+		return "", invalid("The issue number must be a positive whole number.")
+	}
 	review := board.AgentReview{AgentName: in.AgentName, Summary: in.Summary}
 	for _, a := range in.Attachments {
 		review.Attachments = append(review.Attachments, board.LocalFile{Path: a.Path, Set: a.Set, Version: a.Version})
@@ -274,11 +290,11 @@ func (t tools) postReview(ctx context.Context, in reviewInput) (string, error) {
 	for _, c := range in.Checklist {
 		review.Checklist = append(review.Checklist, board.Criterion{Text: c.Text, Sets: c.Sets})
 	}
-	p, err := t.b.AgentPostReview(ctx, in.IssueID, review)
+	p, err := t.b.AgentPostReview(ctx, in.Project, in.Number, review)
 	if err != nil {
 		return "", err
 	}
-	result := fmt.Sprintf("Posted review c%d on #%d [%s]", p.Comment.ID, p.Issue.ID, p.Issue.Status)
+	result := fmt.Sprintf("Posted review c%d on #%d [proj:%s] [%s]", p.Comment.ID, p.Issue.Number, p.Issue.ProjectSlug, p.Issue.Status)
 	switch n := len(p.Attachments); n {
 	case 0:
 	case 1:
@@ -290,7 +306,8 @@ func (t tools) postReview(ctx context.Context, in reviewInput) (string, error) {
 }
 
 type replyInput struct {
-	IssueID   int64     `json:"issue_id"`
+	Project   string    `json:"project"`
+	Number    int64     `json:"number"`
 	Body      string    `json:"body"`
 	Status    db.Status `json:"status"`
 	Labels    *[]string `json:"labels"`
@@ -298,8 +315,9 @@ type replyInput struct {
 	AgentName string    `json:"agent_name"`
 }
 
-var replySchema = object([]string{"issue_id", "body"}, properties{
-	"issue_id":   {Type: "integer"},
+var replySchema = object([]string{"project", "number", "body"}, properties{
+	"project":    projectSlug,
+	"number":     issueNumber,
 	"body":       text(""),
 	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "closed"),
 	"labels":     list("Replaces all labels; leave out to keep them", text("")),
@@ -308,6 +326,9 @@ var replySchema = object([]string{"issue_id", "body"}, properties{
 })
 
 func (t tools) replyIssue(ctx context.Context, in replyInput) (string, error) {
+	if in.Number < 1 {
+		return "", invalid("The issue number must be a positive whole number.")
+	}
 	reply := board.AgentReply{AgentName: in.AgentName, Body: in.Body, Status: in.Status, Labels: in.Labels}
 	if in.Assignee != nil {
 		a, err := parseAssignee(*in.Assignee)
@@ -316,11 +337,11 @@ func (t tools) replyIssue(ctx context.Context, in replyInput) (string, error) {
 		}
 		reply.Assignee = &a
 	}
-	p, err := t.b.AgentReply(ctx, in.IssueID, reply)
+	p, err := t.b.AgentReply(ctx, in.Project, in.Number, reply)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Replied c%d to #%d [%s]", p.Comment.ID, p.Issue.ID, p.Issue.Status), nil
+	return fmt.Sprintf("Replied c%d to #%d [proj:%s] [%s]", p.Comment.ID, p.Issue.Number, p.Issue.ProjectSlug, p.Issue.Status), nil
 }
 
 func parseAssignee(s string) (db.Assignee, error) {

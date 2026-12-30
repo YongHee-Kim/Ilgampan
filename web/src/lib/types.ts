@@ -40,7 +40,10 @@ export interface Label {
 }
 
 export interface IssueSummary {
+  /** Unique on the whole board. Only for requests, never shown. */
   id: number;
+  /** What people see as #42. Counts from 1 in each project. */
+  number: number;
   project_id: number;
   project_slug: string;
   author: Author;
@@ -69,7 +72,7 @@ export interface IssueDetail extends IssueSummary {
   attachments: Attachment[];
   /** Oldest first. */
   events: IssueEvent[];
-  /** Other issues that mention this one as #42. */
+  /** Other issues of the project that mention this one as #42. */
   mentioned_in: IssueRef[];
 }
 
@@ -88,6 +91,8 @@ export interface IssueEvent {
 /** What is shown of an issue that a text refers to. */
 export interface IssueRef {
   id: number;
+  number: number;
+  project_id: number;
   title: string;
   status: Status;
   project_slug: string;
@@ -234,8 +239,8 @@ export interface CommentEdit {
   attachment_ids?: number[];
 }
 
-/** Issues by number (up to 100), or the few that match a text, with those of the project first. */
-export type RefQuery = { ids: number[] } | { q: string; project_id?: number };
+/** Issues of a project by number (up to 100), or the few that match a text, only of the project if it is given. */
+export type RefQuery = { project_id: number; numbers: number[] } | { q: string; project_id?: number };
 
 export interface VerdictItem {
   id: number;
@@ -262,7 +267,7 @@ export interface UploadOptions {
 
 export type BoardEvent =
   | { type: "project.changed"; project_id: number }
-  | { type: "issue.changed"; project_id: number; issue_id: number }
-  | { type: "issue.deleted"; project_id: number; issue_id: number }
-  | { type: "attachment.created"; project_id: number; issue_id: number }
-  | { type: "comment.created"; project_id: number; issue_id: number; kind: CommentKind };
+  | { type: "issue.changed"; project_id: number; project_slug: string; issue_id: number; issue_number: number }
+  | { type: "issue.deleted"; project_id: number; project_slug: string; issue_id: number; issue_number: number }
+  | { type: "attachment.created"; project_id: number; project_slug: string; issue_id: number; issue_number: number }
+  | { type: "comment.created"; project_id: number; project_slug: string; issue_id: number; issue_number: number; kind: CommentKind };

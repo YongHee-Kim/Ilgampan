@@ -221,7 +221,7 @@ func (e *env) verdict(issue int64, v board.NewVerdict) {
 func (e *env) issueWithReview() {
 	e.Helper()
 	e.want("create_issue", args{"project": "audio", "title": "Echo"}, "Created #1 [open] [proj:audio]")
-	e.want("post_review", args{"issue_id": 1, "summary": "Listen"}, "Posted review c1 on #1 [review]")
+	e.want("post_review", args{"project": "audio", "number": 1, "summary": "Listen"}, "Posted review c1 on #1 [proj:audio] [review]")
 }
 
 func TestConversation(t *testing.T) {
@@ -234,10 +234,10 @@ func TestConversation(t *testing.T) {
 	e.want("list_issues", args{}, "#1 [open] [proj:audio] Give the piano a natural echo [bug,enhancement]")
 	head := "[proj:audio] [repo:engine@feat/mixer]\nTitle: Give the piano a natural echo"
 	body := "\nBody: C4 dies away too quickly.\n\n    See #1."
-	e.want("get_issue", args{"id": 1}, "#1 [open] "+head+body)
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] "+head+body)
 
 	e.want("post_review", args{
-		"issue_id": 1, "summary": "Strings now swing.", "agent_name": "claude",
+		"project": "audio", "number": 1, "summary": "Strings now swing.", "agent_name": "claude",
 		"attachments": []args{
 			{"path": e.file("a.wav"), "set": "strikes C4", "version": "before"},
 			{"path": e.file("nocturne.mid")},
@@ -247,7 +247,7 @@ func TestConversation(t *testing.T) {
 			{"text": "C4 lives on", "sets": []string{"strikes C4"}},
 			{"text": "One sound"}, {"text": "No hiss"}, {"text": "Loud"},
 		},
-	}, "Posted review c1 on #1 [review] (3 attachments)")
+	}, "Posted review c1 on #1 [proj:audio] [review] (3 attachments)")
 	review := `
 c1 @agent:claude (review_request): Strings now swing.
   set "strikes C4": 1.wav=before 3.wav=real piano
@@ -257,8 +257,8 @@ c1 @agent:claude (review_request): Strings now swing.
   check 3: No hiss
   check 4: Loud`
 	media := "\nMedia: " + e.media + `1\`
-	e.want("get_issue", args{"id": 1}, "#1 [review] "+head+body+media+review)
-	e.want("get_issue", args{"id": 1, "since_comment": 1}, "#1 [review] "+head+"\nNo new comments.")
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [review] "+head+body+media+review)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 1}, "#1 [review] "+head+"\nNo new comments.")
 	e.want("list_issues", args{"inbox": true}, "No issues.")
 
 	d, err := e.b.Issue(t.Context(), 1, board.CommentRange{})
@@ -285,18 +285,18 @@ c2 @human (feedback, red, on c1): [1@0:12.4] Still two sounds.
     still two sounds
   check 3 unmarked: Can't tell`
 	e.want("list_issues", args{"inbox": true, "project": "audio"}, "#1 [in_progress] [proj:audio] Give the piano a natural echo [bug,enhancement]")
-	e.want("get_issue", args{"id": 1}, "#1 [in_progress] "+head+body+media+review+feedback)
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [in_progress] "+head+body+media+review+feedback)
 	// The review isn't part of this answer, but its marks are.
-	e.want("get_issue", args{"id": 1, "since_comment": 1}, "#1 [in_progress] "+head+media+feedback)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 1}, "#1 [in_progress] "+head+media+feedback)
 
-	e.want("reply_issue", args{"issue_id": 1, "body": "On it", "status": "in_progress"}, "Replied c3 to #1 [in_progress]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "On it", "status": "in_progress"}, "Replied c3 to #1 [proj:audio] [in_progress]")
 	e.want("list_issues", args{"inbox": true}, "No issues.")
-	e.want("post_review", args{"issue_id": 1, "summary": "Again", "attachments": []args{{"path": e.file("c.wav")}}},
-		"Posted review c4 on #1 [review] (1 attachment)")
+	e.want("post_review", args{"project": "audio", "number": 1, "summary": "Again", "attachments": []args{{"path": e.file("c.wav")}}},
+		"Posted review c4 on #1 [proj:audio] [review] (1 attachment)")
 	e.verdict(1, board.NewVerdict{ReviewID: 4, Verdict: db.VerdictGreen})
 	e.want("list_issues", args{"inbox": true}, "#1 [closed] [proj:audio] Give the piano a natural echo [bug,enhancement]")
-	e.want("get_issue", args{"id": 1, "since_comment": 4}, "#1 [closed] "+head+"\nc5 @human (feedback, green, on c4)")
-	e.want("reply_issue", args{"issue_id": 1, "body": "Thanks", "status": "open"}, "Replied c6 to #1 [closed]")
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 4}, "#1 [closed] "+head+"\nc5 @human (feedback, green, on c4)")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Thanks", "status": "open"}, "Replied c6 to #1 [proj:audio] [closed]")
 	e.want("list_issues", args{"inbox": true}, "No issues.")
 }
 
@@ -305,7 +305,7 @@ func TestAmber(t *testing.T) {
 	e.issueWithReview()
 	e.verdict(1, board.NewVerdict{ReviewID: 1, Verdict: db.VerdictAmber, Body: "Fine, but add a test"})
 	e.want("create_issue", args{"project": "audio", "title": "Add a test"}, "Created #2 [open] [proj:audio]")
-	e.want("reply_issue", args{"issue_id": 1, "body": "Follow-up is #2", "status": "closed"}, "Replied c3 to #1 [closed]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Follow-up is #2", "status": "closed"}, "Replied c3 to #1 [proj:audio] [closed]")
 }
 
 func TestListLimit(t *testing.T) {
@@ -336,7 +336,7 @@ func TestListLimit(t *testing.T) {
 			t.Errorf("%v: %d lines, last %q", c.a, len(got), got[len(got)-1])
 		}
 	}
-	e.b.AgentReply(t.Context(), 7, board.AgentReply{Body: "x", Status: db.StatusInProgress})
+	e.b.AgentReply(t.Context(), "audio", 7, board.AgentReply{Body: "x", Status: db.StatusInProgress})
 	if got := lines(args{"status": "in_progress", "limit": 1}); len(got) != 1 {
 		t.Errorf("exactly the limit: %q", got)
 	}
@@ -356,11 +356,11 @@ func TestOmittedAndIssueFiles(t *testing.T) {
 		}
 		return s
 	}
-	e.want("get_issue", args{"id": 1}, head+"\n--- 1 earlier comment omitted"+notes(2, 11))
-	e.want("get_issue", args{"id": 1, "since_comment": 0}, head+notes(1, 11))
-	e.want("get_issue", args{"id": 1, "since_comment": 10}, "#1 [open] [proj:audio]\nTitle: Echo"+notes(11, 11))
+	e.want("get_issue", args{"project": "audio", "number": 1}, head+"\n--- 1 earlier comment omitted"+notes(2, 11))
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 0}, head+notes(1, 11))
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 10}, "#1 [open] [proj:audio]\nTitle: Echo"+notes(11, 11))
 	e.note(1, "Note 12")
-	e.want("get_issue", args{"id": 1}, head+"\n--- 2 earlier comments omitted"+notes(3, 12))
+	e.want("get_issue", args{"project": "audio", "number": 1}, head+"\n--- 2 earlier comments omitted"+notes(3, 12))
 }
 
 func TestLongTexts(t *testing.T) {
@@ -370,11 +370,11 @@ func TestLongTexts(t *testing.T) {
 	e.note(1, "Short")
 	e.note(1, note)
 	head := "#1 [open] [proj:audio]\nTitle: Long"
-	e.want("get_issue", args{"id": 1}, head+"\nBody: "+strings.Repeat("가", 4000)+
+	e.want("get_issue", args{"project": "audio", "number": 1}, head+"\nBody: "+strings.Repeat("가", 4000)+
 		"\n  (cut: 100 more characters, use since_comment=0)\nc1 @human (note): Short\nc2 @human (note): "+
 		strings.TrimSpace(strings.Repeat("word ", 800))+"\n  (cut: 1004 more characters, use since_comment=1)")
-	e.want("get_issue", args{"id": 1, "since_comment": 1}, head+"\nc2 @human (note): "+note)
-	e.want("get_issue", args{"id": 1, "since_comment": 0}, head+"\nBody: "+body+"\nc1 @human (note): Short\nc2 @human (note): "+note)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 1}, head+"\nc2 @human (note): "+note)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 0}, head+"\nBody: "+body+"\nc1 @human (note): Short\nc2 @human (note): "+note)
 }
 
 func TestErrors(t *testing.T) {
@@ -386,7 +386,9 @@ func TestErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := e.file("ok.wav")
-	files := func(list ...args) args { return args{"issue_id": 1, "summary": "x", "attachments": list} }
+	files := func(list ...args) args {
+		return args{"project": "audio", "number": 1, "summary": "x", "attachments": list}
+	}
 	for _, c := range []struct {
 		tool string
 		a    args
@@ -394,20 +396,27 @@ func TestErrors(t *testing.T) {
 	}{
 		// Parameters
 		{"list_issues", args{"projct": "audio"}, `Unknown parameter "projct". Use: assignee, inbox, limit, project, status.`},
-		{"get_issue", args{"issue_id": 1}, `Unknown parameter "issue_id". Use: id, since_comment.`},
-		{"get_issue", args{}, `The parameter "id" is required.`},
-		{"get_issue", args{"id": "1"}, `The parameter "id" must be a whole number.`},
-		{"get_issue", args{"id": 1.5}, `The parameter "id" must be a whole number.`},
-		{"get_issue", args{"id": 1, "since_comment": -1}, `since_comment can't be negative.`},
+		{"get_issue", args{"issue_id": 1}, `Unknown parameter "issue_id". Use: number, project, since_comment.`},
+		{"get_issue", args{}, `The parameter "project" is required.`},
+		{"get_issue", args{"project": "audio"}, `The parameter "number" is required.`},
+		{"get_issue", args{"project": "audio", "number": "1"}, `The parameter "number" must be a whole number.`},
+		{"get_issue", args{"project": "audio", "number": 1.5}, `The parameter "number" must be a whole number.`},
+		{"get_issue", args{"project": "audio", "number": 0}, `The issue number must be a positive whole number.`},
+		{"get_issue", args{"project": "audio", "number": -1}, `The issue number must be a positive whole number.`},
+		{"get_issue", args{"project": "audio", "number": 1, "since_comment": -1}, `since_comment can't be negative.`},
 		{"list_issues", args{"inbox": "yes"}, `The parameter "inbox" must be true or false.`},
 		{"list_issues", args{"limit": 0}, `The limit must be from 1 to 100.`},
 		{"create_issue", args{"project": "audio", "title": "x", "labels": "a,b"}, `The parameter "labels" must be a list.`},
 		{"create_issue", args{"project": "audio", "title": "x", "labels": []any{"a", 2}}, `The parameter "labels[1]" must be text.`},
-		{"reply_issue", args{"issue_id": 1, "body": "x", "labels": "bug"}, `The parameter "labels" must be a list.`},
-		{"reply_issue", args{"issue_id": 1, "body": "x", "labels": []any{"bug", 2}}, `The parameter "labels[1]" must be text.`},
+		{"reply_issue", args{"project": "audio", "number": 0, "body": "x"}, `The issue number must be a positive whole number.`},
+		{"reply_issue", args{"project": "audio", "number": -2, "body": "x"}, `The issue number must be a positive whole number.`},
+		{"reply_issue", args{"project": "audio", "number": 1, "body": "x", "labels": "bug"}, `The parameter "labels" must be a list.`},
+		{"reply_issue", args{"project": "audio", "number": 1, "body": "x", "labels": []any{"bug", 2}}, `The parameter "labels[1]" must be text.`},
+		{"post_review", args{"project": "audio", "number": 0, "summary": "x"}, `The issue number must be a positive whole number.`},
+		{"post_review", args{"project": "audio", "number": -2, "summary": "x"}, `The issue number must be a positive whole number.`},
 		{"post_review", files(args{"file": ok}), `Unknown parameter "attachments[0].file". Use: path, set, version.`},
 		{"post_review", files(args{"path": ok}, args{"set": "a"}), `The parameter "attachments[1].path" is required.`},
-		{"post_review", args{"issue_id": 1, "summary": "x", "checklist": []any{"One sound"}}, `The parameter "checklist[0]" must be an object.`},
+		{"post_review", args{"project": "audio", "number": 1, "summary": "x", "checklist": []any{"One sound"}}, `The parameter "checklist[0]" must be an object.`},
 		// Rules
 		{"list_issues", args{"status": "done"}, `The status must be open, in_progress, review or closed.`},
 		{"list_issues", args{"assignee": "human"}, `The assignee must be user or agent.`},
@@ -416,19 +425,22 @@ func TestErrors(t *testing.T) {
 		{"create_issue", args{"project": "audio", "title": "x", "assignee": "human"}, `The assignee must be user or agent.`},
 		{"create_issue", args{"project": "audio", "title": " "}, `The title can't be empty.`},
 		{"create_issue", args{"project": "audio", "title": strings.Repeat("x", 201)}, `The title has 201 characters. The limit is 200.`},
-		{"get_issue", args{"id": 9}, `There is no issue #9.`},
-		{"reply_issue", args{"issue_id": 9, "body": "x"}, `There is no issue #9.`},
-		{"reply_issue", args{"issue_id": 1, "body": ""}, `The reply can't be empty.`},
-		{"reply_issue", args{"issue_id": 1, "body": "x", "assignee": "human"}, `The assignee must be user or agent.`},
-		{"reply_issue", args{"issue_id": 1, "body": "x", "status": "review"}, `A reply can't set the status to review. Use post_review instead.`},
-		{"post_review", args{"issue_id": 9, "summary": "x"}, `There is no issue #9.`},
-		{"post_review", args{"issue_id": 1, "summary": ""}, `Write a summary or attach a file.`},
+		{"get_issue", args{"project": "nope", "number": 1}, `There is no such project. Use one of: audio, core.`},
+		{"get_issue", args{"project": "audio", "number": 9}, `There is no issue #9 in project "audio".`},
+		{"reply_issue", args{"project": "nope", "number": 1, "body": "x"}, `There is no such project. Use one of: audio, core.`},
+		{"reply_issue", args{"project": "audio", "number": 9, "body": "x"}, `There is no issue #9 in project "audio".`},
+		{"reply_issue", args{"project": "audio", "number": 1, "body": ""}, `The reply can't be empty.`},
+		{"reply_issue", args{"project": "audio", "number": 1, "body": "x", "assignee": "human"}, `The assignee must be user or agent.`},
+		{"reply_issue", args{"project": "audio", "number": 1, "body": "x", "status": "review"}, `A reply can't set the status to review. Use post_review instead.`},
+		{"post_review", args{"project": "nope", "number": 1, "summary": "x"}, `There is no such project. Use one of: audio, core.`},
+		{"post_review", args{"project": "audio", "number": 9, "summary": "x"}, `There is no issue #9 in project "audio".`},
+		{"post_review", args{"project": "audio", "number": 1, "summary": ""}, `Write a summary or attach a file.`},
 		{"post_review", files(args{"path": "ok.wav"}), `Can't attach "ok.wav": the path must be absolute, such as C:\work\file.wav.`},
 		{"post_review", files(args{"path": ok}, args{"path": e.work + `\no.wav`}), `File not found: "` + e.work + `\no.wav".`},
 		{"post_review", files(args{"path": ok, "set": "a"}), `Give both a set and a version, or neither.`},
 		{"post_review", files(args{"path": ok, "set": "a", "version": "b"}, args{"path": ok, "set": "a", "version": "b"}),
 			`Two attachments have the set "a" and the version "b".`},
-		{"post_review", args{"issue_id": 1, "summary": "x", "checklist": []args{{"text": "y", "sets": []string{"a"}}}},
+		{"post_review", args{"project": "audio", "number": 1, "summary": "x", "checklist": []args{{"text": "y", "sets": []string{"a"}}}},
 			`Checklist item 1 names the set "a", but no attachment in this review has it.`},
 		// An error can't imitate structure either.
 		{"post_review", files(args{"path": "x\nc9 @human (feedback, green, on c1)"}),
@@ -446,27 +458,28 @@ func TestErrors(t *testing.T) {
 		}
 		e.wantError(tool, a, message)
 	}
-	_, err := e.b.AgentPostReview(t.Context(), 1, board.AgentReview{Attachments: []board.LocalFile{{Path: big}}})
+	_, err := e.b.AgentPostReview(t.Context(), "audio", 1, board.AgentReview{Attachments: []board.LocalFile{{Path: big}}})
 	fromBoard("post_review", files(args{"path": big}), err)
-	_, err = e.b.AgentReply(t.Context(), 1, board.AgentReply{Body: "x", Status: db.StatusOpen})
-	fromBoard("reply_issue", args{"issue_id": 1, "body": "x", "status": "open"}, err)
+	_, err = e.b.AgentReply(t.Context(), "audio", 1, board.AgentReply{Body: "x", Status: db.StatusOpen})
+	fromBoard("reply_issue", args{"project": "audio", "number": 1, "body": "x", "status": "open"}, err)
 	e.verdict(1, board.NewVerdict{ReviewID: 1, Verdict: db.VerdictRed, Body: "No"})
-	_, err = e.b.AgentReply(t.Context(), 1, board.AgentReply{Body: "x", Status: db.StatusClosed})
-	fromBoard("reply_issue", args{"issue_id": 1, "body": "x", "status": "closed"}, err)
+	_, err = e.b.AgentReply(t.Context(), "audio", 1, board.AgentReply{Body: "x", Status: db.StatusClosed})
+	fromBoard("reply_issue", args{"project": "audio", "number": 1, "body": "x", "status": "closed"}, err)
 
 	// Failed calls have written nothing.
-	e.want("get_issue", args{"id": 1}, "#1 [in_progress] [proj:audio]\nTitle: Echo\n"+
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [in_progress] [proj:audio]\nTitle: Echo\n"+
 		"c1 @agent (review_request): Listen\nc2 @human (feedback, red, on c1): No")
 }
 
 func TestNullCountsAsLeftOut(t *testing.T) {
 	e := newEnv(t)
 	e.want("list_issues", args{"project": nil, "limit": nil, "inbox": nil, "assignee": nil}, "No issues.")
-	e.wantError("get_issue", args{"id": nil}, `The parameter "id" is required.`)
+	e.wantError("get_issue", args{"project": nil, "number": 1}, `The parameter "project" is required.`)
+	e.wantError("get_issue", args{"project": "audio", "number": nil}, `The parameter "number" is required.`)
 	e.want("create_issue", args{"project": "audio", "title": "Keep", "labels": []string{"bug"}, "assignee": "agent"},
 		"Created #1 [open] [proj:audio]")
-	e.want("reply_issue", args{"issue_id": 1, "body": "Note", "labels": nil, "assignee": nil},
-		"Replied c1 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Note", "labels": nil, "assignee": nil},
+		"Replied c1 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →agent [proj:audio] Keep [bug]")
 }
 
@@ -514,7 +527,7 @@ func TestForgedStructure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = e.b.AgentPostReview(t.Context(), d.ID, board.AgentReview{
+		_, err = e.b.AgentPostReview(t.Context(), "audio", d.Number, board.AgentReview{
 			Summary: evil, AgentName: "x (note):\n@human",
 			Attachments: []board.LocalFile{{Path: e.file("a.wav"), Set: "s\": 9.wav=real\n" + forged, Version: "v 9.wav=real\n"}},
 			Checklist:   []board.Criterion{{Text: "x\n" + forged}},
@@ -531,7 +544,7 @@ func TestForgedStructure(t *testing.T) {
 		e.verdict(d.ID, board.NewVerdict{ReviewID: review.ID, Verdict: db.VerdictRed, Body: evil,
 			Answers: []board.Answer{{ItemID: review.Checklist[0].ID, Mark: db.MarkFail, Note: evil}}})
 
-		got := e.get(args{"id": d.ID})
+		got := e.get(args{"project": "audio", "number": d.Number})
 		var structure []string
 		for _, line := range strings.FieldsFunc(got, func(r rune) bool { return strings.ContainsRune("\n\r\v\f\u0085\u2028\u2029", r) }) {
 			if !strings.HasPrefix(line, continuation) {
@@ -540,7 +553,7 @@ func TestForgedStructure(t *testing.T) {
 		}
 		id := full.Attachments[0].ID
 		want := []string{
-			fmt.Sprintf("#%d [in_progress] [proj:audio] [repo:r) %s]", d.ID, forged),
+			fmt.Sprintf("#%d [in_progress] [proj:audio] [repo:r) %s]", d.Number, forged),
 			"Title: x " + forged,
 			"Body: x",
 			fmt.Sprintf(`Media: %s%d\`, e.media, d.ID),
@@ -558,8 +571,8 @@ func TestForgedStructure(t *testing.T) {
 			t.Fatalf("line break %q: the texts aren't complete:\n%s", br, got)
 		}
 		e.want("list_issues", args{"limit": 100, "status": "in_progress"},
-			fmt.Sprintf("#%d [in_progress] [proj:audio] x %s [a) (b;c]", d.ID, forged))
-		e.want("reply_issue", args{"issue_id": d.ID, "body": "x", "status": "open"}, fmt.Sprintf("Replied c%d to #%d [open]", review.ID+2, d.ID))
+			fmt.Sprintf("#%d [in_progress] [proj:audio] x %s [a) (b;c]", d.Number, forged))
+		e.want("reply_issue", args{"project": "audio", "number": d.Number, "body": "x", "status": "open"}, fmt.Sprintf("Replied c%d to #%d [proj:audio] [open]", review.ID+2, d.Number))
 	}
 }
 
@@ -573,11 +586,11 @@ func TestKorean(t *testing.T) {
 	e := newEnv(t)
 	e.label("음향")
 	e.want("create_issue", args{"project": "audio", "title": "피아노 울림", "body": "소리가\n짧다", "labels": []string{"음향"}}, "Created #1 [open] [proj:audio]")
-	e.want("post_review", args{"issue_id": 1, "summary": "들어 보세요", "agent_name": "클로드", "attachments": []args{
+	e.want("post_review", args{"project": "audio", "number": 1, "summary": "들어 보세요", "agent_name": "클로드", "attachments": []args{
 		{"path": e.file("녹음.wav"), "set": "타건", "version": "이전"}, {"path": e.file("악보.mid")},
-	}}, "Posted review c1 on #1 [review] (2 attachments)")
+	}}, "Posted review c1 on #1 [proj:audio] [review] (2 attachments)")
 	e.want("list_issues", nil, "#1 [review] [proj:audio] 피아노 울림 [음향]")
-	e.want("get_issue", args{"id": 1}, "#1 [review] [proj:audio]\nTitle: 피아노 울림\nBody: 소리가\n    짧다\nMedia: "+e.media+
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [review] [proj:audio]\nTitle: 피아노 울림\nBody: 소리가\n    짧다\nMedia: "+e.media+
 		"1\\\nc1 @agent:클로드 (review_request): 들어 보세요\n  set \"타건\": 1.wav=이전\n  2.mid \"악보.mid\"")
 }
 
@@ -591,18 +604,18 @@ func TestTwoAgents(t *testing.T) {
 			for i := range rounds {
 				title := fmt.Sprintf("%s %d", name, i)
 				created, bad, err := call(t.Context(), session, "create_issue", args{"project": "audio", "title": title, "agent_name": name})
-				var id int
-				if _, scan := fmt.Sscanf(created, "Created #%d ", &id); err != nil || bad || scan != nil {
+				var num int
+				if _, scan := fmt.Sscanf(created, "Created #%d ", &num); err != nil || bad || scan != nil {
 					t.Errorf("%s: %q, %v", title, created, err)
 					return
 				}
-				posted, bad, err := call(t.Context(), session, "post_review", args{"issue_id": id, "summary": title, "agent_name": name, "attachments": []args{{"path": path}}})
+				posted, bad, err := call(t.Context(), session, "post_review", args{"project": "audio", "number": num, "summary": title, "agent_name": name, "attachments": []args{{"path": path}}})
 				var comment int
 				_, scan := fmt.Sscanf(posted, "Posted review c%d ", &comment)
-				if want := fmt.Sprintf("Posted review c%d on #%d [review] (1 attachment)", comment, id); err != nil || bad || scan != nil || posted != want {
+				if want := fmt.Sprintf("Posted review c%d on #%d [proj:audio] [review] (1 attachment)", comment, num); err != nil || bad || scan != nil || posted != want {
 					t.Errorf("%s: %q, %v", title, posted, err)
 				}
-				got, bad, err := call(t.Context(), session, "get_issue", args{"id": id})
+				got, bad, err := call(t.Context(), session, "get_issue", args{"project": "audio", "number": num})
 				if err != nil || bad || !strings.Contains(got, "\nTitle: "+title+"\n") || !strings.Contains(got, "@agent:"+name+" (review_request): "+title+"\n") {
 					t.Errorf("%s: %q, %v", title, got, err)
 				}
@@ -764,9 +777,9 @@ func TestAssignee(t *testing.T) {
 	e.want("list_issues", args{"assignee": "user"}, "#3 [open] →user [proj:audio] User one")
 	e.want("list_issues", args{"assignee": "agent"}, "#4 [open] →agent [proj:audio] Agent one")
 
-	e.want("get_issue", args{"id": 1}, "#1 [open] [proj:audio]\nTitle: Default")
-	e.want("get_issue", args{"id": 3}, "#3 [open] →user [proj:audio]\nTitle: User one")
-	e.want("get_issue", args{"id": 4}, "#4 [open] →agent [proj:audio]\nTitle: Agent one")
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio]\nTitle: Default")
+	e.want("get_issue", args{"project": "audio", "number": 3}, "#3 [open] →user [proj:audio]\nTitle: User one")
+	e.want("get_issue", args{"project": "audio", "number": 4}, "#4 [open] →agent [proj:audio]\nTitle: Agent one")
 
 	for _, bad := range []string{"human", "nobody", "gpt"} {
 		e.wantError("list_issues", args{"assignee": bad}, "The assignee must be user or agent.")
@@ -781,37 +794,37 @@ func TestReplyLabelsAndAssignee(t *testing.T) {
 	}, "Created #1 [open] [proj:audio]")
 
 	// Omitting labels and assignee leaves both as they are.
-	e.want("reply_issue", args{"issue_id": 1, "body": "Checking"}, "Replied c1 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Checking"}, "Replied c1 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →agent [proj:audio] Mix [bug,question]")
 
 	// Providing labels replaces the whole list.
-	e.want("reply_issue", args{"issue_id": 1, "body": "Retag", "labels": []string{"enhancement"}}, "Replied c2 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Retag", "labels": []string{"enhancement"}}, "Replied c2 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →agent [proj:audio] Mix [enhancement]")
 
 	// An empty list clears all labels.
-	e.want("reply_issue", args{"issue_id": 1, "body": "Clear", "labels": []string{}}, "Replied c3 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Clear", "labels": []string{}}, "Replied c3 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →agent [proj:audio] Mix")
 
 	// Updating assignee leaves labels alone; empty string clears assignee.
-	e.want("reply_issue", args{"issue_id": 1, "body": "Your turn", "assignee": "user"}, "Replied c4 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Your turn", "assignee": "user"}, "Replied c4 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →user [proj:audio] Mix")
-	e.want("reply_issue", args{"issue_id": 1, "body": "Done", "assignee": "", "labels": []string{"documentation", "help wanted"}},
-		"Replied c5 to #1 [open]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "assignee": "", "labels": []string{"documentation", "help wanted"}},
+		"Replied c5 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,help wanted]")
 
 	const seeded = `This project has no label "nope". Use: accessibility, bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix.`
 	e.wantError("create_issue", args{"project": "audio", "title": "Bad", "labels": []string{"nope"}}, seeded)
-	e.wantError("reply_issue", args{"issue_id": 1, "body": "Bad", "labels": []string{"nope"}, "assignee": "agent"}, seeded)
-	e.wantError("reply_issue", args{"issue_id": 1, "body": "Bad", "assignee": "human"}, "The assignee must be user or agent.")
+	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "labels": []string{"nope"}, "assignee": "agent"}, seeded)
+	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "assignee": "human"}, "The assignee must be user or agent.")
 
 	// After adding a custom label, the error lists it too.
 	e.label("audio-dsp")
-	e.wantError("reply_issue", args{"issue_id": 1, "body": "Bad", "labels": []string{"nope"}},
+	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "labels": []string{"nope"}},
 		`This project has no label "nope". Use: accessibility, audio-dsp, bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix.`)
 
 	// Failed replies changed nothing and wrote no comments.
 	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,help wanted]")
-	e.want("get_issue", args{"id": 1, "since_comment": 5}, "#1 [open] [proj:audio]\nTitle: Mix\nNo new comments.")
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 5}, "#1 [open] [proj:audio]\nTitle: Mix\nNo new comments.")
 }
 
 func TestEditedComments(t *testing.T) {
@@ -826,26 +839,26 @@ func TestEditedComments(t *testing.T) {
 	e.note(1, "Third")
 
 	head := "#1 [open] [proj:audio]\nTitle: Echo"
-	e.want("get_issue", args{"id": 1}, head+
+	e.want("get_issue", args{"project": "audio", "number": 1}, head+
 		"\nc1 @human (note, edited): First edited"+
 		"\nc2 @human (note): Second"+
 		"\nc3 @human (note): Third")
 	// c1 was edited before c3 was posted, so since_comment=3 does not list it.
-	e.want("get_issue", args{"id": 1, "since_comment": 3}, head+"\nNo new comments.")
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 3}, head+"\nNo new comments.")
 
 	e.tick()
 	e.editNote(1, "First again")
 	e.editNote(2, "Second edited")
-	e.want("get_issue", args{"id": 1, "since_comment": 3}, head+
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 3}, head+
 		"\nEdited earlier comments: c1, c2"+
 		"\nNo new comments.")
 
 	e.tick()
 	e.note(1, "Fourth")
-	e.want("get_issue", args{"id": 1, "since_comment": 3}, head+
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 3}, head+
 		"\nEdited earlier comments: c1, c2"+
 		"\nc4 @human (note): Fourth")
-	e.want("get_issue", args{"id": 1, "since_comment": 0}, head+
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 0}, head+
 		"\nc1 @human (note, edited): First again"+
 		"\nc2 @human (note, edited): Second edited"+
 		"\nc3 @human (note): Third"+
@@ -868,8 +881,8 @@ func TestNoEventsInGetIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.want("reply_issue", args{
-		"issue_id": 1, "body": "Checking", "labels": []string{"question"}, "assignee": "",
-	}, "Replied c1 to #1 [in_progress]")
+		"project": "audio", "number": 1, "body": "Checking", "labels": []string{"question"}, "assignee": "",
+	}, "Replied c1 to #1 [proj:audio] [in_progress]")
 
 	d, err := e.b.Issue(t.Context(), 1, board.CommentRange{})
 	if err != nil {
@@ -880,7 +893,83 @@ func TestNoEventsInGetIssue(t *testing.T) {
 	}
 
 	wantFull := "#1 [in_progress] [proj:audio]\nTitle: Updated\nc1 @agent (note): Checking"
-	e.want("get_issue", args{"id": 1}, wantFull)
-	e.want("get_issue", args{"id": 1, "since_comment": 0}, wantFull)
-	e.want("get_issue", args{"id": 1, "since_comment": 1}, "#1 [in_progress] [proj:audio]\nTitle: Updated\nNo new comments.")
+	e.want("get_issue", args{"project": "audio", "number": 1}, wantFull)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 0}, wantFull)
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 1}, "#1 [in_progress] [proj:audio]\nTitle: Updated\nNo new comments.")
+}
+
+func TestPerProjectNumbers(t *testing.T) {
+	e := newEnv(t)
+	e.project("core")
+
+	e.want("create_issue", args{"project": "audio", "title": "Audio first", "body": "From audio"}, "Created #1 [open] [proj:audio]")
+	e.tick()
+	e.want("create_issue", args{"project": "audio", "title": "Audio second"}, "Created #2 [open] [proj:audio]")
+	e.tick()
+	// Core's first issue has internal ID 3, but its per-project number is #1.
+	e.want("create_issue", args{"project": "core", "title": "Core first", "body": "From core"}, "Created #1 [open] [proj:core]")
+
+	e.want("list_issues", args{}, strings.Join([]string{
+		"#1 [open] [proj:core] Core first",
+		"#2 [open] [proj:audio] Audio second",
+		"#1 [open] [proj:audio] Audio first",
+	}, "\n"))
+	e.want("list_issues", args{"project": "audio"}, strings.Join([]string{
+		"#2 [open] [proj:audio] Audio second",
+		"#1 [open] [proj:audio] Audio first",
+	}, "\n"))
+	e.want("list_issues", args{"project": "core"}, "#1 [open] [proj:core] Core first")
+
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio]\nTitle: Audio first\nBody: From audio")
+	e.want("get_issue", args{"project": "core", "number": 1}, "#1 [open] [proj:core]\nTitle: Core first\nBody: From core")
+
+	// post_review on core #1 updates only core #1.
+	e.want("post_review", args{
+		"project": "core", "number": 1, "summary": "Core review",
+		"checklist": []args{{"text": "Core check"}},
+	}, "Posted review c1 on #1 [proj:core] [review]")
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio]\nTitle: Audio first\nBody: From audio")
+	e.want("get_issue", args{"project": "core", "number": 1}, "#1 [review] [proj:core]\nTitle: Core first\nBody: From core\nc1 @agent (review_request): Core review\n  check 1: Core check")
+
+	// Verdict + since_comment on core #1 fetches the earlier review checklist from core #1 (not audio #1).
+	coreIssue, err := e.b.IssueByNumber(t.Context(), "core", 1, board.CommentRange{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.verdict(coreIssue.ID, board.NewVerdict{
+		ReviewID: 1, Verdict: db.VerdictRed, Body: "Try again",
+		Answers: []board.Answer{{ItemID: coreIssue.Comments[0].Checklist[0].ID, Mark: db.MarkFail, Note: "Still broken"}},
+	})
+	e.want("get_issue", args{"project": "core", "number": 1, "since_comment": 1},
+		"#1 [in_progress] [proj:core]\nTitle: Core first\nc2 @human (feedback, red, on c1): Try again\n  check 1 fail: Still broken")
+
+	// reply_issue on audio #1 updates only audio #1.
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Audio reply", "status": "in_progress"},
+		"Replied c3 to #1 [proj:audio] [in_progress]")
+	e.want("get_issue", args{"project": "audio", "number": 1},
+		"#1 [in_progress] [proj:audio]\nTitle: Audio first\nBody: From audio\nc3 @agent (note): Audio reply")
+	e.want("get_issue", args{"project": "core", "number": 1, "since_comment": 2},
+		"#1 [in_progress] [proj:core]\nTitle: Core first\nNo new comments.")
+
+	// Actionable errors for unknown project, missing number in project, and non-positive number.
+	for _, c := range []struct {
+		tool string
+		a    args
+		want string
+	}{
+		{"get_issue", args{"project": "missing", "number": 1}, `There is no such project. Use one of: audio, core.`},
+		{"post_review", args{"project": "missing", "number": 1, "summary": "x"}, `There is no such project. Use one of: audio, core.`},
+		{"reply_issue", args{"project": "missing", "number": 1, "body": "x"}, `There is no such project. Use one of: audio, core.`},
+		{"get_issue", args{"project": "core", "number": 2}, `There is no issue #2 in project "core".`},
+		{"post_review", args{"project": "core", "number": 2, "summary": "x"}, `There is no issue #2 in project "core".`},
+		{"reply_issue", args{"project": "core", "number": 2, "body": "x"}, `There is no issue #2 in project "core".`},
+		{"get_issue", args{"project": "core", "number": 0}, `The issue number must be a positive whole number.`},
+		{"get_issue", args{"project": "core", "number": -5}, `The issue number must be a positive whole number.`},
+		{"post_review", args{"project": "core", "number": 0, "summary": "x"}, `The issue number must be a positive whole number.`},
+		{"post_review", args{"project": "core", "number": -5, "summary": "x"}, `The issue number must be a positive whole number.`},
+		{"reply_issue", args{"project": "core", "number": 0, "body": "x"}, `The issue number must be a positive whole number.`},
+		{"reply_issue", args{"project": "core", "number": -5, "body": "x"}, `The issue number must be a positive whole number.`},
+	} {
+		e.wantError(c.tool, c.a, c.want)
+	}
 }

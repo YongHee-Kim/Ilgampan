@@ -123,9 +123,27 @@ func (e *env) get(id int64) IssueDetail {
 	return must[IssueDetail](e.t)(e.Issue(e.t.Context(), id, CommentRange{}))
 }
 
+// postReview is AgentPostReview for an id.
+func (e *env) postReview(ctx context.Context, id int64, n AgentReview) (Posted, error) {
+	i, err := e.d.GetIssue(context.Background(), id)
+	if err != nil {
+		return Posted{}, err
+	}
+	return e.AgentPostReview(ctx, i.ProjectSlug, i.Number, n)
+}
+
+// postReply is AgentReply for an id.
+func (e *env) postReply(ctx context.Context, id int64, n AgentReply) (Posted, error) {
+	i, err := e.d.GetIssue(context.Background(), id)
+	if err != nil {
+		return Posted{}, err
+	}
+	return e.AgentReply(ctx, i.ProjectSlug, i.Number, n)
+}
+
 func (e *env) review(id int64, checklist ...Criterion) Posted {
 	e.t.Helper()
-	return must[Posted](e.t)(e.AgentPostReview(e.t.Context(), id, AgentReview{Summary: "Please listen", Checklist: checklist}))
+	return must[Posted](e.t)(e.postReview(e.t.Context(), id, AgentReview{Summary: "Please listen", Checklist: checklist}))
 }
 
 func (e *env) verdict(id int64, v db.Verdict) IssueDetail {
@@ -136,7 +154,7 @@ func (e *env) verdict(id int64, v db.Verdict) IssueDetail {
 
 func (e *env) reply(id int64, s db.Status) Posted {
 	e.t.Helper()
-	return must[Posted](e.t)(e.AgentReply(e.t.Context(), id, AgentReply{Body: "Working on it", Status: s}))
+	return must[Posted](e.t)(e.postReply(e.t.Context(), id, AgentReply{Body: "Working on it", Status: s}))
 }
 
 func (e *env) note(id int64) db.Comment {

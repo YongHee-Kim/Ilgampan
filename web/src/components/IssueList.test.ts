@@ -26,6 +26,7 @@ const [sample] = store.listIssues(new URLSearchParams("project_id=1"));
 const issue = (id: number, more: Partial<IssueSummary> = {}): IssueSummary => ({
   ...sample,
   id,
+  number: id + 20,
   title: `Issue ${id}`,
   status: "open",
   labels: [],
@@ -191,7 +192,8 @@ it("says who opened an issue, who has it, and its project where that isn't clear
   ];
   const view = render(IssueList, list(issues, {}));
   const row = (id: number) => screen.getByRole("link", { name: `Issue ${id}` }).closest("li")!.textContent!.replace(/\s+/g, " ");
-  expect(row(1)).toMatch(/#1.*opened .* by You.*piano-synth.*Assigned to GPT.*Updated .*Waiting for an agent/);
+  expect(row(1)).toMatch(/#21 .*opened .* by You.*piano-synth.*Assigned to GPT.*Updated .*Waiting for an agent/);
+  expect(href("Issue 1")).toBe("#/issues/piano-synth/21");
   expect(row(2)).toMatch(/opened .* by claude/);
   expect(row(2)).not.toContain("Assigned");
   await view.rerender(list(issues, { project_id: 1 }));

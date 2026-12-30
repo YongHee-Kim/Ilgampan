@@ -8,8 +8,11 @@
     items: ChecklistItem[];
     /** Of the whole issue, for timestamps. */
     attachments: Attachment[];
+    /** The project that `#42` in the texts belongs to. */
+    projectId: number;
+    projectSlug: string;
   }
-  let { items, attachments }: Props = $props();
+  let { items, attachments, projectId, projectSlug }: Props = $props();
 
   const TEXT = { pass: "Pass", fail: "Fail", "": "Not checked" };
   const TONE = { pass: "text-pass", fail: "text-fail", "": "text-muted" };
@@ -25,10 +28,10 @@
       <div class="flex min-w-48 flex-1 gap-2">
         <span class="text-muted">{item.position}.</span>
         <div class="min-w-0 flex-1">
-          <MarkdownView text={item.text} {attachments} />
+          <MarkdownView text={item.text} {attachments} {projectId} {projectSlug} />
           {#if item.note}
             <div class="mt-1 border-l-2 border-control pl-2" role="group" aria-label="Note">
-              <MarkdownView text={item.note} {attachments} />
+              <MarkdownView text={item.note} {attachments} {projectId} {projectSlug} />
             </div>
           {/if}
         </div>

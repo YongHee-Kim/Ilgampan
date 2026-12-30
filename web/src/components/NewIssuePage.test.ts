@@ -8,6 +8,7 @@ import NewIssuePage from "./NewIssuePage.svelte";
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   createIssue: vi.fn(),
+  getRefs: vi.fn(async () => []),
   listLabels: vi.fn(),
 }));
 
@@ -135,6 +136,17 @@ describe("NewIssuePage", () => {
     );
     // Draft is cleared after successful submit.
     expect(localStorage.getItem("ilgampan.new-issue.v1")).toBeNull();
+  });
+
+  it("links #14 in the preview to the chosen project", async () => {
+    render(NewIssuePage, { projects, onCreated: vi.fn(), onCancel: vi.fn() });
+    await fireEvent.input(screen.getByLabelText("Description"), { target: { value: "See #14" } });
+    await fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(screen.queryByRole("link", { name: "#14" })).toBeNull();
+    for (const [id, slug] of [["1", "piano"], ["2", "board"]]) {
+      await fireEvent.change(screen.getByLabelText("Project"), { target: { value: id } });
+      expect(screen.getByRole("link", { name: "#14" }).getAttribute("href")).toBe(`#/issues/${slug}/14`);
+    }
   });
 
   it("stages local files, previews staged images, re-indexes upload:N after removal, and revokes URLs", async () => {

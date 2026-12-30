@@ -181,7 +181,14 @@
       <h3 class="mb-1 font-semibold">Checklist</h3>
       <ol class="mb-2 flex flex-col gap-5">
         {#each review.checklist as item (item.id)}
-          <ReviewPanelItem {item} {draft} {attachments} issueAttachments={issue.attachments} />
+          <ReviewPanelItem
+            {item}
+            {draft}
+            {attachments}
+            issueAttachments={issue.attachments}
+            projectId={issue.project_id}
+            projectSlug={issue.project_slug}
+          />
         {/each}
       </ol>
     </div>
@@ -190,6 +197,7 @@
   <CommentComposerFields
     {draft}
     projectId={issue.project_id}
+    projectSlug={issue.project_slug}
     attachments={issue.attachments}
     label="Comment on review {reviewNumber}"
     placeholder="What did you notice? What should change?"

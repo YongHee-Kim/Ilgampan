@@ -185,6 +185,9 @@ func (p *program) post(status int, v any, path string, body any) {
 type object = map[string]any
 
 type issueJSON struct {
+	ID            int64
+	Number        int64
+	Title         string
 	Status        string
 	WaitingOn     string `json:"waiting_on"`
 	LatestVerdict string `json:"latest_verdict"`
@@ -206,7 +209,10 @@ type issueJSON struct {
 
 func (p *program) issue() (d issueJSON) {
 	p.Helper()
-	p.send(200, &d, "GET", "/api/issues/1", "", nil)
+	p.send(200, &d, "GET", "/api/issues/audio/1", "", nil)
+	if d.Number != 1 {
+		p.Errorf("issue number %d, want 1", d.Number)
+	}
 	return d
 }
 
@@ -330,10 +336,10 @@ func TestConversation(t *testing.T) {
 	call := p.agent()
 	want(t, call("create_issue", object{"project": "audio", "title": "Give the piano an echo", "body": "C4 dies away too quickly."}),
 		"Created #1 [open] [proj:audio]")
-	review := object{"issue_id": 1, "summary": "The strings now swing.", "agent_name": "claude", "attachments": attachments,
+	review := object{"project": "audio", "number": 1, "summary": "The strings now swing.", "agent_name": "claude", "attachments": attachments,
 		"checklist": []object{{"text": "C4 lives on", "sets": []string{"strikes C4"}}, {"text": "One sound"}}}
-	want(t, call("post_review", review), "Posted review c1 on #1 [review] (2 attachments)")
-	waitForLine(t, events, `data: {"project_id":1,"issue_id":1,"kind":"review_request"}`)
+	want(t, call("post_review", review), "Posted review c1 on #1 [proj:audio] [review] (2 attachments)")
+	waitForLine(t, events, `data: {"project_id":1,"project_slug":"audio","issue_id":1,"issue_number":1,"kind":"review_request"}`)
 	p.wantStatus("review", "human")
 	want(t, call("list_issues", object{"inbox": true}), "No issues.")
 
@@ -351,7 +357,7 @@ func TestConversation(t *testing.T) {
 	// The user asks for changes, with a screenshot.
 	picture := []byte("\x89PNG a screenshot")
 	shot := p.screenshot("marked up.png", picture)
-	if text := call("get_issue", object{"id": 1}); strings.Contains(text, "marked up") {
+	if text := call("get_issue", object{"project": "audio", "number": 1}); strings.Contains(text, "marked up") {
 		t.Errorf("the agent sees a file that isn't posted yet:\n%s", text)
 	}
 	checks := d.Comments[0].Checklist
@@ -365,7 +371,7 @@ func TestConversation(t *testing.T) {
 	call = p.agent()
 	want(t, call("list_issues", object{"inbox": true}), "#1 [in_progress] [proj:audio] Give the piano an echo")
 	folder := filepath.Join(p.data, "media", "1") + `\`
-	want(t, call("get_issue", object{"id": 1, "since_comment": 1}), `#1 [in_progress] [proj:audio]
+	want(t, call("get_issue", object{"project": "audio", "number": 1, "since_comment": 1}), `#1 [in_progress] [proj:audio]
 Title: Give the piano an echo
 Media: `+folder+`
 c2 @human (feedback, red, on c1): [2@0:12.4] Still two sounds.
@@ -375,12 +381,12 @@ c2 @human (feedback, red, on c1): [2@0:12.4] Still two sounds.
 	if got, err := os.ReadFile(folder + "3.png"); err != nil || !bytes.Equal(got, picture) {
 		t.Errorf("the screenshot: %q, %v", got, err)
 	}
-	want(t, call("reply_issue", object{"issue_id": 1, "body": "On it."}), "Replied c3 to #1 [in_progress]")
+	want(t, call("reply_issue", object{"project": "audio", "number": 1, "body": "On it."}), "Replied c3 to #1 [proj:audio] [in_progress]")
 	want(t, call("list_issues", object{"inbox": true}), "No issues.")
 
 	// The second review waits while the program crashes and starts again.
-	want(t, call("post_review", object{"issue_id": 1, "summary": "One sound now.", "attachments": attachments[1:]}),
-		"Posted review c4 on #1 [review] (1 attachment)")
+	want(t, call("post_review", object{"project": "audio", "number": 1, "summary": "One sound now.", "attachments": attachments[1:]}),
+		"Posted review c4 on #1 [proj:audio] [review] (1 attachment)")
 	p.kill()
 	p.start()
 	p.wantStatus("review", "human")
@@ -394,13 +400,42 @@ c2 @human (feedback, red, on c1): [2@0:12.4] Still two sounds.
 	// The agent learns that the work was approved.
 	call = p.agent()
 	want(t, call("list_issues", object{"inbox": true}), "#1 [closed] [proj:audio] Give the piano an echo")
-	if text := call("get_issue", object{"id": 1, "since_comment": 4}); !strings.HasSuffix(text, "\nc5 @human (feedback, green, on c4)") {
+	if text := call("get_issue", object{"project": "audio", "number": 1, "since_comment": 4}); !strings.HasSuffix(text, "\nc5 @human (feedback, green, on c4)") {
 		t.Errorf("got:\n%s", text)
 	}
-	want(t, call("reply_issue", object{"issue_id": 1, "body": "Thanks."}), "Replied c6 to #1 [closed]")
+	want(t, call("reply_issue", object{"project": "audio", "number": 1, "body": "Thanks."}), "Replied c6 to #1 [proj:audio] [closed]")
 	want(t, call("list_issues", object{"inbox": true}), "No issues.")
 	if d := p.issue(); d.Status != "closed" || d.LatestVerdict != "green" || len(d.Comments) != 6 {
 		t.Errorf("at the end: %+v", d)
+	}
+}
+
+func TestPerProjectNumbers(t *testing.T) {
+	t.Parallel()
+	p := startProgram(t)
+	p.post(201, nil, "/api/projects", object{"slug": "audio", "name": "Audio"})
+	p.post(201, nil, "/api/projects", object{"slug": "video", "name": "Video"})
+	call := p.agent()
+
+	want(t, call("create_issue", object{"project": "audio", "title": "Audio issue", "body": "First in audio."}),
+		"Created #1 [open] [proj:audio]")
+	want(t, call("create_issue", object{"project": "video", "title": "Video issue", "body": "First in video."}),
+		"Created #1 [open] [proj:video]")
+
+	var audio, video issueJSON
+	p.send(200, &audio, "GET", "/api/issues/audio/1", "", nil)
+	p.send(200, &video, "GET", "/api/issues/video/1", "", nil)
+	if audio.Number != 1 || audio.Title != "Audio issue" {
+		t.Errorf("audio #1: got %+v", audio)
+	}
+	if video.Number != 1 || video.Title != "Video issue" || video.ID == audio.ID {
+		t.Errorf("video #1: got %+v (audio id %d)", video, audio.ID)
+	}
+	if text := call("get_issue", object{"project": "audio", "number": 1}); !strings.Contains(text, "Title: Audio issue") {
+		t.Errorf("audio get_issue:\n%s", text)
+	}
+	if text := call("get_issue", object{"project": "video", "number": 1}); !strings.Contains(text, "Title: Video issue") {
+		t.Errorf("video get_issue:\n%s", text)
 	}
 }
 

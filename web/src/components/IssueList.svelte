@@ -91,10 +91,10 @@
   <ul class="divide-y divide-line rounded-md border border-line">
     {#each shown as issue (issue.id)}
       <li class="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2 gap-y-1 px-3 py-2 hover:bg-surface sm:grid-cols-[2.25rem_minmax(0,1fr)_auto]">
-        <span class="text-muted tabular-nums">#{issue.id}</span>
+        <span class="text-muted tabular-nums">#{issue.number}</span>
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <a class="max-w-full font-medium break-words hover:text-accent" href={issueHref(issue.id)}>{issue.title}</a>
+            <a class="max-w-full font-medium break-words hover:text-accent" href={issueHref(issue.project_slug, issue.number)}>{issue.title}</a>
             {#each issue.labels as label (label.name)}<IssueListLabel {label} {filter} />{/each}
           </div>
           <div class="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">

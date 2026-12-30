@@ -63,13 +63,19 @@ type Criterion struct {
 
 // AgentPostReview asks the user to review something and sets the status to
 // review, whatever it was. A review that is still waiting is replaced. If any
-// file can't be copied, nothing is posted.
-func (b *Board) AgentPostReview(ctx context.Context, issueID int64, n AgentReview) (Posted, error) {
+// file can't be copied, nothing is posted. If the project doesn't exist, the
+// error lists the valid slugs.
+func (b *Board) AgentPostReview(ctx context.Context, projectSlug string, number int64, n AgentReview) (Posted, error) {
 	files, checklist, err := checkReview(&n)
 	if err != nil {
 		return Posted{}, err
 	}
-	if _, err := getIssue(ctx, b.db.Reader, issueID); err != nil {
+	project, err := projectBySlug(ctx, b.db.Reader, projectSlug)
+	if err != nil {
+		return Posted{}, err
+	}
+	// Don't copy large files only to refuse them.
+	if _, err := getIssueByNumber(ctx, b.db.Reader, project.ID, project.Slug, number); err != nil {
 		return Posted{}, err
 	}
 	by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
@@ -87,24 +93,25 @@ func (b *Board) AgentPostReview(ctx context.Context, issueID int64, n AgentRevie
 	var p Posted
 	err = b.updateWithFiles(ctx, func(t *filingTx) (err error) {
 		p = Posted{Attachments: []Attachment{}}
-		if _, err := getIssue(ctx, t.Reader, issueID); err != nil {
+		issue, err := getIssueByNumber(ctx, t.Reader, project.ID, project.Slug, number)
+		if err != nil {
 			return err
 		}
 		p.Comment, err = t.AddComment(ctx, db.NewComment{
-			IssueID: issueID, Author: db.AuthorAgent, AgentName: n.AgentName,
+			IssueID: issue.ID, Author: db.AuthorAgent, AgentName: n.AgentName,
 			Kind: db.KindReviewRequest, Body: n.Summary, Checklist: checklist,
 		})
 		if err != nil {
 			return err
 		}
 		for _, f := range files {
-			a, err := t.store(ctx, f, issueID, &p.Comment.ID, false)
+			a, err := t.store(ctx, f, issue.ID, &p.Comment.ID, false)
 			if err != nil {
 				return err
 			}
 			p.Attachments = append(p.Attachments, a)
 		}
-		issue, err := t.UpdateIssue(ctx, by, issueID, db.IssueUpdate{Status: new(db.StatusReview)})
+		issue, err = t.UpdateIssue(ctx, by, issue.ID, db.IssueUpdate{Status: new(db.StatusReview)})
 		p.Issue = issue.IssueSummary
 		return err
 	})
@@ -215,8 +222,9 @@ type AgentReply struct {
 // The status may be open or in_progress, or closed if the user's verdict on the
 // latest review was amber. While a review is waiting for the user, any status is
 // a conflict. A closed issue stays closed whatever status is given, so check
-// Issue.Status in the result.
-func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Posted, error) {
+// Issue.Status in the result. If the project doesn't exist, the error lists the
+// valid slugs.
+func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64, n AgentReply) (Posted, error) {
 	c := checker{}
 	c.line(&n.AgentName, "agent name", maxAgentName)
 	c.prose(&n.Body, "reply", maxBody)
@@ -242,7 +250,11 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 	p := Posted{Attachments: []Attachment{}}
 	changed := false
 	err := b.update(ctx, func(w *db.Writer) error {
-		before, err := getIssue(ctx, w.Reader, issueID)
+		project, err := projectBySlug(ctx, w.Reader, projectSlug)
+		if err != nil {
+			return err
+		}
+		before, err := getIssueByNumber(ctx, w.Reader, project.ID, project.Slug, number)
 		if err != nil {
 			return err
 		}
@@ -259,7 +271,7 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 			u.Status = &n.Status
 		}
 		if u.Status != nil && n.Status == db.StatusClosed {
-			review, err := w.LatestReview(ctx, issueID)
+			review, err := w.LatestReview(ctx, before.ID)
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
@@ -268,13 +280,13 @@ func (b *Board) AgentReply(ctx context.Context, issueID int64, n AgentReply) (Po
 			}
 		}
 		p.Comment, err = w.AddComment(ctx, db.NewComment{
-			IssueID: issueID, Author: db.AuthorAgent, AgentName: n.AgentName, Kind: db.KindNote, Body: n.Body,
+			IssueID: before.ID, Author: db.AuthorAgent, AgentName: n.AgentName, Kind: db.KindNote, Body: n.Body,
 		})
 		if err != nil {
 			return err
 		}
 		by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
-		after, err := w.UpdateIssue(ctx, by, issueID, u)
+		after, err := w.UpdateIssue(ctx, by, before.ID, u)
 		p.Issue = after.IssueSummary
 		changed = after.Status != before.Status || after.Assignee != before.Assignee || !slices.Equal(after.Labels, before.Labels)
 		return err

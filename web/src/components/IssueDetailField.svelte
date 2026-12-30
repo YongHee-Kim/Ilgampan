@@ -17,8 +17,9 @@
     attachments?: readonly Attachment[];
     /** The issue that new files go to. Without it, the editor takes no files. */
     issueId?: number;
-    /** Project context for `#` issue reference suggestions. */
+    /** The project that `#42` in the text belongs to. */
     projectId?: number;
+    projectSlug?: string;
     /** It may not be empty, unless files are added. */
     required?: boolean;
     /** False if the parent has a button of its own, which calls `edit`. */
@@ -37,6 +38,7 @@
     attachments = [],
     issueId,
     projectId,
+    projectSlug,
     required = false,
     button = true,
     editing = $bindable(false),
@@ -124,7 +126,16 @@
   >
     {#if multiline}
       <div role="presentation" {onkeydown} {@attach () => editor?.focus()}>
-        <MarkdownEditor bind:this={editor} {draft} label={`New ${name}`} {attachments} {uploads} {projectId} onSubmit={submit} />
+        <MarkdownEditor
+          bind:this={editor}
+          {draft}
+          label={`New ${name}`}
+          {attachments}
+          {uploads}
+          {projectId}
+          {projectSlug}
+          onSubmit={submit}
+        />
       </div>
     {:else}
       <input

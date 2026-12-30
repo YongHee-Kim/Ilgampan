@@ -39,7 +39,7 @@ func formatList(issues []db.IssueSummary, limit int) string {
 			b.WriteByte('\n')
 		}
 		title := singleLine(issue.Title)
-		fmt.Fprintf(&b, "#%d [%s]%s [proj:%s] %s", issue.ID, issue.Status, assigneeTag(issue.Assignee), issue.ProjectSlug, title)
+		fmt.Fprintf(&b, "#%d [%s]%s [proj:%s] %s", issue.Number, issue.Status, assigneeTag(issue.Assignee), issue.ProjectSlug, title)
 		// The last brackets are always the labels, even if a title has some too.
 		if len(issue.Labels) > 0 || strings.HasSuffix(title, "]") {
 			labels := make([]string, len(issue.Labels))
@@ -64,7 +64,7 @@ func formatIssue(d board.IssueDetail, checklists map[int64][]db.ChecklistItem, s
 	w := writer{whole: since != nil}
 	later := since != nil && *since > 0
 
-	fmt.Fprintf(&w, "#%d [%s]%s [proj:%s]", d.ID, d.Status, assigneeTag(d.Assignee), d.ProjectSlug)
+	fmt.Fprintf(&w, "#%d [%s]%s [proj:%s]", d.Number, d.Status, assigneeTag(d.Assignee), d.ProjectSlug)
 	if d.RepoRef != "" {
 		fmt.Fprintf(&w, " [repo:%s]", bracketed(d.RepoRef))
 	}

@@ -113,10 +113,10 @@ func (e *env) wantStatusFixed(id int64) {
 	before := e.get(id)
 	e.events()
 	for _, s := range []db.Status{db.StatusOpen, db.StatusInProgress, db.StatusClosed} {
-		_, err := e.AgentReply(e.t.Context(), id, AgentReply{Body: "x", Status: s})
+		_, err := e.postReply(e.t.Context(), id, AgentReply{Body: "x", Status: s})
 		wantErr(e.t, err, KindConflict, "post a new review instead")
 	}
-	_, err := e.AgentReply(e.t.Context(), id, AgentReply{Body: "x", Status: db.StatusReview})
+	_, err := e.postReply(e.t.Context(), id, AgentReply{Body: "x", Status: db.StatusReview})
 	wantErr(e.t, err, KindInvalid, "Use post_review")
 	e.wantEvents()
 	if after := e.get(id); after.Status != db.StatusReview || after.CommentCount != before.CommentCount {
@@ -134,7 +134,7 @@ func TestConversationAmber(t *testing.T) {
 	id := e.issue().ID
 	refused := func() {
 		t.Helper()
-		_, err := e.AgentReply(ctx, id, AgentReply{Body: "Done", Status: db.StatusClosed})
+		_, err := e.postReply(ctx, id, AgentReply{Body: "Done", Status: db.StatusClosed})
 		wantErr(t, err, KindInvalid, "Only the user can close")
 	}
 	refused()

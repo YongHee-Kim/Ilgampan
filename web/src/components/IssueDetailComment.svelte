@@ -48,7 +48,7 @@
   }
 
   async function copyLink() {
-    const href = issueHref(issue.id, comment.id);
+    const href = issueHref(issue.project_slug, issue.number, comment.id);
     try {
       await navigator.clipboard.writeText(`${location.origin}${location.pathname}${href}`);
       showToast("Link copied.");
@@ -115,7 +115,14 @@
   </header>
   <div class="flex flex-col gap-3 px-3 py-2">
     {#snippet text()}
-      {#if comment.body}<MarkdownView text={comment.body} attachments={issue.attachments} />{/if}
+      {#if comment.body}
+        <MarkdownView
+          text={comment.body}
+          attachments={issue.attachments}
+          projectId={issue.project_id}
+          projectSlug={issue.project_slug}
+        />
+      {/if}
     {/snippet}
     {#if editable}
       <IssueDetailField
@@ -127,6 +134,7 @@
         button={false}
         issueId={issue.id}
         projectId={issue.project_id}
+        projectSlug={issue.project_slug}
         attachments={issue.attachments}
         required={!hasFiles}
         {save}
@@ -139,7 +147,12 @@
     {#if draft && answering}
       <ReviewPanel {issue} review={comment} {reviewNumber} {draft} {waiting} {attachments} {onChanged} />
     {:else if comment.checklist.length}
-      <Checklist items={comment.checklist} attachments={issue.attachments} />
+      <Checklist
+        items={comment.checklist}
+        attachments={issue.attachments}
+        projectId={issue.project_id}
+        projectSlug={issue.project_slug}
+      />
     {/if}
     {#if !comment.body && !attachments.length && !isReview && !editing}<p class="text-muted">No text.</p>{/if}
   </div>

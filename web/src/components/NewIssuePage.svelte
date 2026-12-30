@@ -58,6 +58,7 @@
   const removedStagedIds = new Set<number>();
   let localImages = $state.raw<ReadonlyMap<string, string>>(new Map());
 
+  const chosenProject = $derived(projects.find((p) => p.id === chosenProjectId));
   const chosenLabelObjects = $derived(availableLabels.filter((l) => selectedLabels.includes(l.name)));
   const hasDraft = $derived(
     title.trim() !== "" ||
@@ -339,6 +340,7 @@
           placeholder="Add details, steps, or #references (Markdown, optional)"
           {uploads}
           projectId={chosenProjectId}
+          projectSlug={chosenProject?.slug}
           {localImages}
           onSubmit={() => void submit()}
         />

@@ -71,7 +71,7 @@ func TestVerdictWhileReviewArrives(t *testing.T) {
 			_, err := e.PostVerdict(context.Background(), id, NewVerdict{ReviewID: old, Verdict: db.VerdictGreen})
 			return err
 		}, func() error {
-			_, err := e.AgentPostReview(context.Background(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
+			_, err := e.postReview(context.Background(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
 			return err
 		})
 		if errs[1] != nil {

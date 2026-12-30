@@ -17,8 +17,13 @@ const (
 type Event struct {
 	Name      string `json:"-"`
 	ProjectID int64  `json:"project_id"`
-	IssueID   int64  `json:"issue_id,omitempty"` // Not set on ProjectChanged.
-	Kind      string `json:"kind,omitempty"`     // The comment kind. Only set on CommentCreated.
+
+	// These are not set on ProjectChanged.
+	ProjectSlug string `json:"project_slug,omitempty"`
+	IssueID     int64  `json:"issue_id,omitempty"`
+	IssueNumber int64  `json:"issue_number,omitempty"` // Within the project
+
+	Kind string `json:"kind,omitempty"` // The comment kind. Only set on CommentCreated.
 }
 
 // queueSize is how many events a subscriber may fall behind.

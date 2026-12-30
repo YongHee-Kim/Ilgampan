@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockStore, type HttpError } from "../mock/store";
 import App from "./App.svelte";
 import { drafts } from "./lib/drafts.svelte";
@@ -24,7 +24,7 @@ function connect() {
 
 beforeEach(() => {
   store = new MockStore();
-  const project = store.createProject({ slug: "demo", name: "Demo" });
+  const project = store.createProject({ slug: "demo", name: "Demo" }); // Its id is 1.
   store.createIssue({ project_id: project.id, title: "First" });
   sources = [];
   vi.stubGlobal(
@@ -52,10 +52,15 @@ beforeEach(() => {
       const labelsMatch = /^\/api\/projects\/(\d+)\/labels$/.exec(url.pathname);
       if (labelsMatch) return Response.json(store.listLabels(Number(labelsMatch[1])));
       if (url.pathname === "/api/refs") return Response.json(store.getRefs(url.searchParams));
+      const numberMatch = /^\/api\/issues\/([a-z0-9-]+)\/(\d+)$/.exec(url.pathname);
+      if (numberMatch) return Response.json(store.getIssueByNumber(numberMatch[1], Number(numberMatch[2])));
       const issueMatch = /^\/api\/issues\/(\d+)$/.exec(url.pathname);
       if (issueMatch && method === "DELETE") {
         store.deleteIssue(Number(issueMatch[1]));
         return new Response(null, { status: 204 });
+      }
+      if (url.pathname === "/api/issues" && method === "POST") {
+        return Response.json(store.createIssue(JSON.parse(init!.body as string)), { status: 201 });
       }
       return Response.json(issueMatch ? store.getIssue(Number(issueMatch[1])) : store.listIssues(url.searchParams));
     } catch (err) {
@@ -76,20 +81,20 @@ it("adds a new review to the queue and shows a toast, without a reload", async (
     sources[0].dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
   store.postReview(1, "Ready");
   expect(await screen.findByRole("link", { name: "First" })).toBeTruthy();
-  expect(await screen.findByRole("link", { name: "New review on #1" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "New review on demo #1" })).toBeTruthy();
 });
 
 it("names the page in the tab's title, with the number of reviews waiting first", async () => {
   render(App);
   await waitFor(() => expect(document.title).toBe("To review · Review board"));
-  location.hash = "#/issues/1";
+  location.hash = "#/issues/demo/1";
   await waitFor(() => expect(document.title).toBe("#1 First · Review board"));
   location.hash = "#/issues?project_id=1";
   await waitFor(() => expect(document.title).toBe("Demo · Review board"));
   location.hash = "#/nowhere";
   await waitFor(() => expect(document.title).toBe("Review board"));
 
-  location.hash = "#/issues/1";
+  location.hash = "#/issues/demo/1";
   store.onEvent = ({ type, ...data }) =>
     sources[0].dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
   store.postReview(1, "Ready");
@@ -126,7 +131,7 @@ it("says that the board has stopped, but not for a short restart", async () => {
 });
 
 it("keeps a half-written comment when the issue updates", async () => {
-  location.hash = "#/issues/1";
+  location.hash = "#/issues/demo/1";
   render(App);
   const box = (await screen.findByLabelText("Comment")) as HTMLTextAreaElement;
   box.value = "Half a thought";
@@ -139,7 +144,7 @@ it("keeps a half-written comment when the issue updates", async () => {
 });
 
 it("explains that the issue on screen was deleted, and keeps what was written", async () => {
-  await go("#/issues/1");
+  await go("#/issues/demo/1");
   render(App);
   const box = (await screen.findByLabelText("Comment")) as HTMLTextAreaElement;
   box.value = "Half a thought";
@@ -200,11 +205,62 @@ it("opens the pages for a new issue and for a project's settings", async () => {
 it("shows mentioned_in in the sidebar and focuses ?comment=N", async () => {
   store.createIssue({ project_id: 1, title: "Follow-up", body: "Related to #1" });
   const reply = store.agentReply(1, "Target comment", undefined, "claude");
-  await go(`#/issues/1?comment=${reply.id}`);
+  await go(`#/issues/demo/1?comment=${reply.id}`);
   render(App);
   await screen.findByRole("heading", { name: "Mentioned in" });
   await screen.findByRole("link", { name: /Follow-up/ });
   const target = (await screen.findByText("Target comment")).closest<HTMLElement>("[data-comment-id]")!;
   await waitFor(() => expect(document.activeElement).toBe(target));
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+describe("with two projects that both have a #1", () => {
+  beforeEach(() => {
+    const other = store.createProject({ slug: "other", name: "Other" });
+    store.createIssue({ project_id: other.id, title: "Second" }); // Its id is 2 and its number 1.
+  });
+
+  it("opens the one that the address names", async () => {
+    await go("#/issues/other/1");
+    render(App);
+    await screen.findByRole("heading", { name: /Second/ });
+    expect(document.title).toBe("#1 Second · Review board");
+    await go("#/issues/demo/1");
+    await screen.findByRole("heading", { name: /First/ });
+    expect(screen.queryByRole("heading", { name: /Second/ })).toBeNull();
+    expect(requests.filter((path) => path.startsWith("/api/issues"))).toEqual(["/api/issues/other/1", "/api/issues/demo/1"]);
+    await go("#/issues/other/2"); // An id, not a number
+    expect((await screen.findByRole("alert")).textContent).toContain("Issue #2 doesn't exist.");
+  });
+
+  it("fetches it again only for its own changes", async () => {
+    await go("#/issues/other/1");
+    render(App);
+    await screen.findByRole("heading", { name: /Second/ });
+    connect();
+    const fetches = () => requests.filter((path) => path === "/api/issues/other/1").length;
+    store.agentReply(1, "In demo");
+    store.updateIssue(1, { title: "Changed" });
+    store.agentReply(2, "In other");
+    await screen.findByText("In other");
+    expect(fetches()).toBe(2);
+  });
+
+  it("names the project of a new review, and links to it", async () => {
+    render(App);
+    await screen.findByText("Nothing to review.");
+    connect();
+    store.postReview(2, "Ready");
+    const toast = await screen.findByRole("link", { name: "New review on other #1" });
+    expect(toast.getAttribute("href")).toBe("#/issues/other/1");
+  });
+
+  it("goes to a new issue by its number", async () => {
+    await go("#/issues/new?project_id=2");
+    render(App);
+    await fireEvent.input(await screen.findByLabelText("Title"), { target: { value: "Third" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create issue" }));
+    await screen.findByRole("heading", { name: /Third/ });
+    expect(location.hash).toBe("#/issues/other/2");
+  });
 });

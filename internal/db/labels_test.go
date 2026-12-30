@@ -172,7 +172,7 @@ func TestClaimDraftsForBody(t *testing.T) {
 func TestFindIssues(t *testing.T) {
 	d, _ := openTest(t)
 	p, q := addProject(t, d, "p"), addProject(t, d, "q")
-	for i := range 12 { // Odd numbers in p, even ones in q
+	for i := range 24 { // Odd ids in p, even ones in q, so 1 to 12 in each
 		addIssue(t, d, []int64{p.ID, q.ID}[i%2], []string{"Echo 1%", "echo"}[i%2])
 	}
 	for _, c := range []struct {
@@ -181,13 +181,17 @@ func TestFindIssues(t *testing.T) {
 		limit   int
 		want    []int64
 	}{
-		{"1", 0, 8, []int64{1, 10, 11, 12, 9, 7, 5, 3}},
-		{"1", q.ID, 5, []int64{10, 12, 1, 11, 9}},
-		{"12", 0, 8, []int64{12}},
-		{"ECHO", q.ID, 3, []int64{12, 10, 8}},
-		{"ECHO", 0, 3, []int64{12, 11, 10}},
-		{"%", 0, 2, []int64{11, 9}},
-		{"", p.ID, 3, []int64{11, 9, 7}},
+		{"1", 0, 11, []int64{1, 2, 19, 20, 21, 22, 23, 24, 17, 15, 13}}, // Numbers, then titles from the newest
+		{"1", p.ID, 6, []int64{1, 19, 21, 23, 17, 15}},
+		{"1", q.ID, 8, []int64{2, 20, 22, 24}},
+		{"12", 0, 8, []int64{23, 24}},
+		{"24", 0, 8, []int64{}}, // An id, but not a number
+		{"ECHO", q.ID, 3, []int64{24, 22, 20}},
+		{"ECHO", 0, 3, []int64{24, 23, 22}},
+		{"%", 0, 2, []int64{23, 21}},
+		{"%", q.ID, 2, []int64{}},
+		{"", p.ID, 3, []int64{23, 21, 19}},
+		{"", 99, 3, []int64{}},
 		{"nothing", 0, 8, []int64{}},
 	} {
 		if got := must[[]int64](t)(d.FindIssues(t.Context(), c.q, c.project, c.limit)); !slices.Equal(got, c.want) {
@@ -217,7 +221,7 @@ func TestDeleteIssue(t *testing.T) {
 	if err := d.DeleteIssue(ctx, is.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleted twice: %v", err)
 	}
-	if next := addIssue(t, d, p.ID, "next"); next.ID <= is.ID || kept.ID == next.ID {
-		t.Errorf("the number %d is used again", next.ID)
+	if next := addIssue(t, d, p.ID, "next"); next.ID <= is.ID || next.Number != is.Number+1 || kept.Number != 1 {
+		t.Errorf("used again: %+v", next)
 	}
 }

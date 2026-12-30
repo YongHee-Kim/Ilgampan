@@ -10,8 +10,9 @@
   interface Props {
     /** Must not change during the life of this component. */
     issueId: number;
-    /** Project context for `#` issue reference suggestions. */
+    /** The project that `#42` in the text belongs to. */
     projectId?: number;
+    projectSlug?: string;
     /** A review is waiting, and this box doesn't answer it. */
     inReview?: boolean;
     /** Of the whole issue, for the preview. */
@@ -22,7 +23,16 @@
     /** Saves the new status. It rejects if that fails. */
     onStatusChange?: (next: Status) => Promise<void>;
   }
-  let { issueId, projectId, inReview = false, attachments = [], onPosted, status, onStatusChange }: Props = $props();
+  let {
+    issueId,
+    projectId,
+    projectSlug,
+    inReview = false,
+    attachments = [],
+    onPosted,
+    status,
+    onStatusChange,
+  }: Props = $props();
 
   const draft = untrack(() => drafts.comment(issueId));
   let form: HTMLFormElement;
@@ -114,6 +124,7 @@
   <CommentComposerFields
     {draft}
     {projectId}
+    {projectSlug}
     {attachments}
     label="Comment"
     placeholder={inReview ? "Add a comment without a verdict" : "Add a comment"}

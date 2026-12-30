@@ -158,7 +158,8 @@ type IssueEvent struct {
 
 // IssueSummary is an issue as shown in a list, without its body.
 type IssueSummary struct {
-	ID              int64
+	ID              int64 // Unique on the whole board
+	Number          int64 // What people see: 1, 2, 3... in each project, never used twice
 	ProjectID       int64
 	ProjectSlug     string
 	Author          Author

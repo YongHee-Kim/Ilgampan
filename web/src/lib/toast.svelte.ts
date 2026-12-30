@@ -2,7 +2,7 @@ export interface Toast {
   id: number;
   text: string;
   tone: "info" | "error";
-  /** Makes the toast a link, such as "#/issues/42". */
+  /** Makes the toast a link, such as "#/issues/piano/42". */
   href?: string;
 }
 

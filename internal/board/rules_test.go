@@ -277,15 +277,17 @@ func TestReviewRules(t *testing.T) {
 		{AgentReview{Summary: "x", Checklist: make([]Criterion, maxChecklist+1)}, "101 checklist items"},
 		{AgentReview{Summary: "x", Attachments: make([]LocalFile, maxAttachments+1)}, "201 attachments"},
 	} {
-		_, err := e.AgentPostReview(ctx, id, c.review)
+		_, err := e.postReview(ctx, id, c.review)
 		wantErr(t, err, KindInvalid, c.text)
 	}
-	_, err := e.AgentPostReview(ctx, 99, AgentReview{Summary: "x"})
-	wantErr(t, err, KindNotFound, "no issue #99")
+	e.wantUnknownIssues(func(project string, number int64) error {
+		_, err := e.AgentPostReview(ctx, project, number, AgentReview{Summary: "x", Attachments: []LocalFile{{Path: a}}})
+		return err
+	})
 	e.wantEvents()
 	e.wantTree()
 
-	p := must[Posted](t)(e.AgentPostReview(ctx, id, AgentReview{
+	p := must[Posted](t)(e.postReview(ctx, id, AgentReview{
 		AgentName: "claude",
 		Attachments: []LocalFile{
 			{Path: b, Set: "C4", Version: "before"}, {Path: a, Set: " C4 ", Version: "new"}, {Path: a},
@@ -328,17 +330,19 @@ func TestReplyRules(t *testing.T) {
 		{AgentReply{Body: "x", Status: db.StatusReview}, "Use post_review"},
 		{AgentReply{Body: "x", Status: db.StatusClosed}, "Only the user can close"},
 	} {
-		_, err := e.AgentReply(ctx, id, c.reply)
+		_, err := e.postReply(ctx, id, c.reply)
 		wantErr(t, err, KindInvalid, c.text)
 	}
-	_, err := e.AgentReply(ctx, 99, AgentReply{Body: "x"})
-	wantErr(t, err, KindNotFound, "no issue #99")
+	e.wantUnknownIssues(func(project string, number int64) error {
+		_, err := e.AgentReply(ctx, project, number, AgentReply{Body: "x"})
+		return err
+	})
 	if e.get(id).CommentCount != 0 {
 		t.Error("a refused reply was saved")
 	}
 	e.wantEvents()
 
-	p := must[Posted](t)(e.AgentReply(ctx, id, AgentReply{AgentName: "codex", Body: "Hi"}))
+	p := must[Posted](t)(e.postReply(ctx, id, AgentReply{AgentName: "codex", Body: "Hi"}))
 	if p.Issue.Status != db.StatusOpen || p.Comment.Author != db.AuthorAgent || p.Comment.AgentName != "codex" || p.Comment.Kind != db.KindNote {
 		t.Errorf("unexpected reply: %+v", p)
 	}
@@ -454,7 +458,7 @@ func TestEventsFollowTheCommit(t *testing.T) {
 	go func() {
 		ev := <-sub.C
 		d, err := e.Issue(context.Background(), ev.IssueID, CommentRange{})
-		if err != nil || ev.Name != events.CommentCreated || ev.ProjectID != d.ProjectID {
+		if err != nil || ev.Name != events.CommentCreated || ev.ProjectID != d.ProjectID || ev.ProjectSlug != "audio" || ev.IssueNumber != 1 {
 			t.Errorf("event %+v, error %v", ev, err)
 		}
 		seen <- d.CommentCount

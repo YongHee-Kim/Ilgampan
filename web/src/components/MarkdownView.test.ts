@@ -14,16 +14,19 @@ vi.mock("../lib/api", async (original) => ({
 
 const mockedGetRefs = vi.mocked(getRefs);
 
-const makeRef = (id: number, extra: Partial<IssueRef> = {}): IssueRef => ({
-  id,
-  title: `Issue ${id}`,
+/** The id differs from the number, so that a mix-up shows. */
+const makeRef = (number: number, extra: Partial<IssueRef> = {}): IssueRef => ({
+  id: 1000 + number,
+  number,
+  project_id: 7,
+  title: `Issue ${number}`,
   status: "open",
   project_slug: "board",
   labels: [{ name: "bug", colour: "#d73a4a", description: "Something isn't working" }],
   author: "human",
   agent_name: "",
   created_at: "2026-12-30T10:00:00Z",
-  excerpt: `Excerpt for #${id}`,
+  excerpt: `Excerpt for #${number}`,
   ...extra,
 });
 
@@ -47,7 +50,8 @@ const attachments = [
   file(3, "other", { filename: "nocturne.mid" }),
   file(4, "image"),
 ];
-const show = (text: string) => render(MarkdownView, { text, attachments });
+const PROJECT = { projectId: 7, projectSlug: "board" };
+const show = (text: string) => render(MarkdownView, { text, attachments, ...PROJECT });
 const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
 
 let remove = () => {};
@@ -204,19 +208,21 @@ describe("issue references", () => {
       makeRef(42, {
         title: "Fix hover preview",
         status: "review",
-        project_slug: "piano",
         excerpt: "Preview card should show labels and excerpt.",
       }),
     ]);
 
     show("See #42 for details.");
     const link = screen.getByRole("link", { name: "#42" });
+    expect(link.getAttribute("href")).toBe("#/issues/board/42");
 
     await fireEvent.mouseEnter(link);
-    const card = await screen.findByRole("tooltip", { name: /#42/ });
+    const card = await screen.findByRole("tooltip", { name: "Issue #42: Fix hover preview" });
+    expect(mockedGetRefs).toHaveBeenCalledExactlyOnceWith({ project_id: 7, numbers: [42] });
+    expect(within(card).getByText("#42")).toBeTruthy();
     expect(within(card).getByText("Fix hover preview")).toBeTruthy();
     expect(within(card).getByText("In review")).toBeTruthy();
-    expect(within(card).getByText("piano")).toBeTruthy();
+    expect(within(card).getByText("board")).toBeTruthy();
     expect(within(card).getByText("bug")).toBeTruthy();
     expect(within(card).getByText("Preview card should show labels and excerpt.")).toBeTruthy();
 
@@ -247,13 +253,13 @@ describe("issue references", () => {
 
     await waitFor(() => {
       const link14 = screen.getByRole("link", { name: /Issue references/ });
-      expect(link14.getAttribute("href")).toBe("#/issues/14");
+      expect(link14.getAttribute("href")).toBe("#/issues/board/14");
       expect(link14.textContent).toContain("In progress");
       expect(link14.textContent).toContain("#14");
     });
 
     const link15 = screen.getByRole("link", { name: /New issue page/ });
-    expect(link15.getAttribute("href")).toBe("#/issues/15");
+    expect(link15.getAttribute("href")).toBe("#/issues/board/15");
     expect(link15.textContent).toContain("Open");
     expect(link15.textContent).toContain("#15");
 
@@ -264,6 +270,35 @@ describe("issue references", () => {
     // Expanded standalone link still opens the preview card on hover.
     await fireEvent.mouseEnter(link15);
     expect(await screen.findByRole("tooltip", { name: /#15/ })).toBeTruthy();
+  });
+
+  it("shows each project's own #1, and follows a change of project", async () => {
+    mockedGetRefs.mockImplementation(async (query) =>
+      "numbers" in query ? [makeRef(1, { project_id: query.project_id, title: `Of project ${query.project_id}` })] : [],
+    );
+    const props = { text: "- #1", attachments: [] };
+    const view = render(MarkdownView, { ...props, ...PROJECT });
+    const other = render(MarkdownView, { ...props, projectId: 8, projectSlug: "piano" });
+    expect((await screen.findByRole("link", { name: /Of project 7/ })).getAttribute("href")).toBe("#/issues/board/1");
+    expect((await screen.findByRole("link", { name: /Of project 8/ })).getAttribute("href")).toBe("#/issues/piano/1");
+
+    other.unmount();
+    await view.rerender({ projectId: 8, projectSlug: "piano" });
+    expect((await screen.findByRole("link", { name: /Of project 8/ })).getAttribute("href")).toBe("#/issues/piano/1");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("stays text without a project, and links without cards if only the slug is known", async () => {
+    const view = render(MarkdownView, { text: "- #42", attachments: [] });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(view.container.textContent?.trim()).toBe("#42");
+    await view.rerender({ projectSlug: "board" });
+    const link = screen.getByRole("link", { name: "#42" });
+    expect(link.getAttribute("href")).toBe("#/issues/board/42");
+    await fireEvent.mouseEnter(link);
+    await Promise.resolve();
+    expect(mockedGetRefs).not.toHaveBeenCalled();
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("replaces exact localImages upload:N placeholders safely outside code", () => {

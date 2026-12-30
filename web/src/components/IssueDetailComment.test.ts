@@ -38,6 +38,8 @@ beforeEach(() => {
   localStorage.clear();
   drafts.reload();
   store = new MockStore();
+  // So that the issue's id isn't its number.
+  store.createIssue({ project_id: store.createProject({ slug: "other", name: "Other" }).id, title: "Elsewhere" });
   id = store.createIssue({ project_id: store.createProject({ slug: "demo", name: "Demo" }).id, title: "First" }).id;
   edit.mockImplementation(async (commentId, input) => store.editComment(commentId, { ...input }));
 });
@@ -124,7 +126,7 @@ it("copies the full address of the comment, and offers it as a link if that fail
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
   render(IssueDetailComment, props(comment.id));
   await fireEvent.click(button("Copy link"));
-  const href = `#/issues/${id}?comment=${comment.id}`;
+  const href = `#/issues/demo/1?comment=${comment.id}`;
   expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}${href}`);
   await waitFor(() => expect(toasts.items.at(-1)).toMatchObject({ text: "Link copied.", tone: "info" }));
 

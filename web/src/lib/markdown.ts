@@ -9,6 +9,8 @@ import { issueHref } from "./router.svelte";
 import { findTimestamps, type TimestampMatch } from "./timestamps";
 
 export interface MarkdownOptions {
+  /** The project that #42 belongs to. Without it, #42 stays text, because each project has its own #42. */
+  projectSlug?: string;
   /** Returns the button for a timestamp, or null to leave it as text. */
   timestamp?: (match: TimestampMatch) => Node | null;
   /** Called with the text of a code block. No Copy buttons without it. */
@@ -162,9 +164,9 @@ function replaceText(fragment: DocumentFragment, options: MarkdownOptions) {
       const button = options.timestamp?.(match);
       if (button) parts.push({ index: match.index, length: match.text.length, node: button });
     }
-    for (const match of node.data.matchAll(ISSUE_REF)) {
+    for (const match of options.projectSlug ? node.data.matchAll(ISSUE_REF) : []) {
       const link = document.createElement("a");
-      link.href = issueHref(Number(match[1]));
+      link.href = issueHref(options.projectSlug!, Number(match[1]));
       link.textContent = match[0];
       parts.push({ index: match.index, length: match[0].length, node: link });
     }

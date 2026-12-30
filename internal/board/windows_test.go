@@ -65,7 +65,7 @@ func TestAgentPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	attach := func(path string) error {
-		_, err := e.AgentPostReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
+		_, err := e.postReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
 		return err
 	}
 	for _, c := range []struct{ path, text string }{
@@ -126,7 +126,7 @@ func TestAgentPathEndings(t *testing.T) {
 	id := e.issue().ID
 	good := e.file("a.wav", 3)
 	for _, ending := range []string{`\`, "/", ".", " ", `. .\`} {
-		p, err := e.AgentPostReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: good + ending}}})
+		p, err := e.postReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: good + ending}}})
 		if err != nil {
 			t.Errorf("%q: %v", ending, err)
 			continue
@@ -143,7 +143,7 @@ func TestAgentPathsThroughLinks(t *testing.T) {
 	id := e.issue().ID
 	good := e.file("a.wav", 3)
 	attach := func(path string) error {
-		_, err := e.AgentPostReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
+		_, err := e.postReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: path}}})
 		return err
 	}
 	links := t.TempDir()
@@ -184,7 +184,7 @@ func TestLinkToTheNetwork(t *testing.T) {
 		t.Skipf("symbolic links need a privilege here: %v", err)
 	}
 	start := time.Now()
-	_, err := e.AgentPostReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: remote}}})
+	_, err := e.postReview(t.Context(), id, AgentReview{Attachments: []LocalFile{{Path: remote}}})
 	wantErr(t, err, KindInvalid, "network and device paths")
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("took %v, so the network was used", d)

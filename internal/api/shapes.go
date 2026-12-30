@@ -49,6 +49,7 @@ type label struct {
 
 type issueSummary struct {
 	ID              int64        `json:"id"`
+	Number          int64        `json:"number"` // Within the project
 	ProjectID       int64        `json:"project_id"`
 	ProjectSlug     string       `json:"project_slug"`
 	Author          db.Author    `json:"author"`
@@ -87,6 +88,8 @@ type issueEvent struct {
 
 type issueRef struct {
 	ID          int64        `json:"id"`
+	Number      int64        `json:"number"`
+	ProjectID   int64        `json:"project_id"`
 	Title       string       `json:"title"`
 	Status      db.Status    `json:"status"`
 	ProjectSlug string       `json:"project_slug"`
@@ -165,7 +168,7 @@ func labelJSON(l db.Label) label {
 
 func summaryJSON(i db.IssueSummary) issueSummary {
 	return issueSummary{
-		ID: i.ID, ProjectID: i.ProjectID, ProjectSlug: i.ProjectSlug, Author: i.Author, AgentName: i.AgentName,
+		ID: i.ID, Number: i.Number, ProjectID: i.ProjectID, ProjectSlug: i.ProjectSlug, Author: i.Author, AgentName: i.AgentName,
 		Title: i.Title, Status: i.Status, Labels: each(i.Labels, issueLabelJSON), Assignee: i.Assignee, RepoRef: i.RepoRef,
 		CreatedAt: timeJSON(i.CreatedAt), UpdatedAt: timeJSON(i.UpdatedAt),
 		CommentCount: i.CommentCount, AttachmentCount: i.AttachmentCount,
@@ -193,7 +196,8 @@ func eventJSON(e db.IssueEvent) issueEvent {
 
 func refJSON(r board.IssueRef) issueRef {
 	return issueRef{
-		ID: r.ID, Title: r.Title, Status: r.Status, ProjectSlug: r.ProjectSlug, Labels: each(r.Labels, issueLabelJSON),
+		ID: r.ID, Number: r.Number, ProjectID: r.ProjectID, Title: r.Title, Status: r.Status,
+		ProjectSlug: r.ProjectSlug, Labels: each(r.Labels, issueLabelJSON),
 		Author: r.Author, AgentName: r.AgentName, CreatedAt: timeJSON(r.CreatedAt), Excerpt: r.Excerpt,
 	}
 }

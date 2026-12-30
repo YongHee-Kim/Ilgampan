@@ -96,8 +96,8 @@ func TestMigrateFromEmptyAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := userVersion(t, d); v != 2 {
-		t.Errorf("version = %d, want 2", v)
+	if v := userVersion(t, d); v != 3 {
+		t.Errorf("version = %d, want 3", v)
 	}
 	addProject(t, d, "kept")
 	if err := d.Close(); err != nil {
@@ -105,8 +105,8 @@ func TestMigrateFromEmptyAndReopen(t *testing.T) {
 	}
 
 	d = openAt(t, path, time.Now)
-	if v := userVersion(t, d); v != 2 {
-		t.Errorf("version after reopening = %d, want 2", v)
+	if v := userVersion(t, d); v != 3 {
+		t.Errorf("version after reopening = %d, want 3", v)
 	}
 	must[Project](t)(d.GetProjectBySlug(t.Context(), "kept"))
 }
@@ -143,7 +143,7 @@ func TestOpenRefusesNewerVersion(t *testing.T) {
 	if !errors.Is(err, ErrNewerSchema) {
 		t.Fatalf("got %v, want ErrNewerSchema", err)
 	}
-	for _, part := range []string{path, "99", "up to 2"} {
+	for _, part := range []string{path, "99", "up to 3"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("message %q doesn't mention %q", err, part)
 		}
@@ -157,20 +157,20 @@ func TestFailedMigrationIsUndone(t *testing.T) {
 	if err := migrate(t.Context(), d.pool, path, time.Now, steps); err == nil {
 		t.Fatal("want an error")
 	}
-	if v := userVersion(t, d); v != 2 {
-		t.Errorf("version = %d, want 2", v)
+	if v := userVersion(t, d); v != 3 {
+		t.Errorf("version = %d, want 3", v)
 	}
 	var n int
 	d.pool.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'extra'").Scan(&n)
 	if n != 0 {
 		t.Error("the failed step left a table behind")
 	}
-	steps = steps[:3]
+	steps = steps[:4]
 	if err := migrate(t.Context(), d.pool, path, time.Now, steps); err != nil {
 		t.Fatal(err)
 	}
-	if v := userVersion(t, d); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := userVersion(t, d); v != 4 {
+		t.Errorf("version = %d, want 4", v)
 	}
 }
 

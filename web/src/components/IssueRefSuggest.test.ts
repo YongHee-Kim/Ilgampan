@@ -14,9 +14,12 @@ vi.mock("../lib/api", async (original) => ({
 
 const mockedGetRefs = vi.mocked(getRefs);
 
-const makeRef = (id: number, extra: Partial<IssueRef> = {}): IssueRef => ({
-  id,
-  title: `Issue ${id}`,
+/** The id differs from the number, so that a mix-up shows. */
+const makeRef = (number: number, extra: Partial<IssueRef> = {}): IssueRef => ({
+  id: 1000 + number,
+  number,
+  project_id: 7,
+  title: `Issue ${number}`,
   status: "open",
   project_slug: "board",
   labels: [],
@@ -63,7 +66,7 @@ describe("IssueRefSuggest in MarkdownEditor", () => {
     vi.useFakeTimers();
     const results = [
       makeRef(14, { title: "Issue references", status: "in_progress", project_slug: "board" }),
-      makeRef(15, { title: "New issue page", status: "open", project_slug: "piano" }),
+      makeRef(15, { title: "New issue page", status: "open", project_slug: "board" }),
     ];
     mockedGetRefs.mockResolvedValue(results);
 
@@ -142,7 +145,7 @@ describe("IssueRefSuggest in MarkdownEditor", () => {
     mockedGetRefs.mockResolvedValue([makeRef(14)]);
 
     const draft = temporaryDraft("");
-    render(MarkdownEditor, { draft, label: "Body" });
+    render(MarkdownEditor, { draft, label: "Body", projectId: 7 });
     const field = screen.getByLabelText<HTMLTextAreaElement>("Body");
     field.focus();
 
@@ -158,6 +161,28 @@ describe("IssueRefSuggest in MarkdownEditor", () => {
     // Once composition ends, suggestions fetch normally.
     await fireEvent.compositionEnd(field);
     await vi.advanceTimersByTimeAsync(150);
-    await waitFor(() => expect(mockedGetRefs).toHaveBeenCalledWith({ q: "한" }, expect.any(AbortSignal)));
+    await waitFor(() => expect(mockedGetRefs).toHaveBeenCalledWith({ q: "한", project_id: 7 }, expect.any(AbortSignal)));
+  });
+
+  it("suggests nothing without a project, because #42 would mean nothing there", async () => {
+    vi.useFakeTimers();
+    mockedGetRefs.mockResolvedValue([makeRef(14)]);
+    const view = render(MarkdownEditor, { draft: temporaryDraft(""), label: "Body" });
+    const field = screen.getByLabelText<HTMLTextAreaElement>("Body");
+    field.focus();
+    const type = async (value: string) => {
+      field.value = value;
+      field.setSelectionRange(value.length, value.length);
+      await fireEvent.input(field, { target: { value } });
+      await vi.advanceTimersByTimeAsync(200);
+    };
+    await type("#1");
+    expect(mockedGetRefs).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+
+    await view.rerender({ projectId: 7 });
+    await type("#14");
+    expect(mockedGetRefs).toHaveBeenCalledExactlyOnceWith({ q: "14", project_id: 7 }, expect.any(AbortSignal));
+    expect(screen.getByRole("option").textContent).toContain("#14");
   });
 });

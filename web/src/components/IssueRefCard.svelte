@@ -59,7 +59,7 @@
   {id}
   bind:this={card}
   role="tooltip"
-  aria-label={`Issue #${ref.id}: ${ref.title}`}
+  aria-label={`Issue #${ref.number}: ${ref.title}`}
   class="fixed z-40 w-80 max-w-[calc(100vw-1rem)] rounded-md border border-line bg-canvas p-3 text-left text-sm shadow-lg"
   style="top: {pos.top}px; left: {pos.left}px;"
   onmouseenter={onEnter}
@@ -75,7 +75,7 @@
 >
   <div class="mb-1 flex items-center gap-2 text-xs text-muted">
     <span class="truncate font-mono">{ref.project_slug}</span>
-    <span class="font-mono">#{ref.id}</span>
+    <span class="font-mono">#{ref.number}</span>
     <span class="ml-auto shrink-0"><IssueListBadge status={ref.status} /></span>
   </div>
   <p class="font-semibold break-words text-ink">{ref.title}</p>

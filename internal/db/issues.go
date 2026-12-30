@@ -26,7 +26,7 @@ const fromIssues = `
 	LEFT JOIN comments last ON last.id = (SELECT MAX(id) FROM comments WHERE issue_id = i.id)`
 
 const summaryColumns = `
-	i.id, i.project_id, p.slug, i.author, i.agent_name, i.title, i.status,
+	i.id, i.number, i.project_id, p.slug, i.author, i.agent_name, i.title, i.status,
 	(SELECT json_group_array(json_object('name', l.name, 'colour', l.colour, 'description', l.description) ORDER BY l.name)
 		FROM issue_labels il JOIN labels l ON l.id = il.label_id WHERE il.issue_id = i.id),
 	i.assignee,
@@ -40,7 +40,7 @@ const summaryColumns = `
 // summaryFields returns the scan targets for summaryColumns.
 func summaryFields(s *IssueSummary) []any {
 	return []any{
-		&s.ID, &s.ProjectID, &s.ProjectSlug, &s.Author, &s.AgentName, &s.Title, &s.Status,
+		&s.ID, &s.Number, &s.ProjectID, &s.ProjectSlug, &s.Author, &s.AgentName, &s.Title, &s.Status,
 		listColumn[IssueLabel]{&s.Labels}, &s.Assignee,
 		&s.RepoRef, timeColumn{&s.CreatedAt}, timeColumn{&s.UpdatedAt},
 		&s.CommentCount, &s.AttachmentCount, &s.LatestVerdict, &s.WaitingOn,
@@ -112,19 +112,36 @@ func (r *Reader) GetIssue(ctx context.Context, id int64) (Issue, error) {
 	return i, wrap(err, "issue %d", id)
 }
 
-// CreateIssue adds an issue. It returns [ErrNotFound] if the project doesn't
-// exist, and [ErrUnknownLabel] if the project doesn't have one of the labels.
+// GetIssueByNumber returns the issue with a number in a project, or
+// [ErrNotFound].
+func (r *Reader) GetIssueByNumber(ctx context.Context, projectID, number int64) (Issue, error) {
+	var i Issue
+	err := r.q.QueryRowContext(ctx,
+		`SELECT `+summaryColumns+`, i.body`+fromIssues+` WHERE i.project_id = ? AND i.number = ?`, projectID, number,
+	).Scan(append(summaryFields(&i.IssueSummary), &i.Body)...)
+	return i, wrap(err, "issue %d of project %d", number, projectID)
+}
+
+// CreateIssue adds an issue with the project's next number. It returns
+// [ErrNotFound] if the project doesn't exist, and [ErrUnknownLabel] if the
+// project doesn't have one of the labels.
 func (w *Writer) CreateIssue(ctx context.Context, n NewIssue) (Issue, error) {
 	if n.Status == "" {
 		n.Status = StatusOpen
 	}
 	var i Issue
 	err := w.atomic(ctx, func(w *Writer) error {
+		number, err := scanID(w.q.QueryRowContext(ctx, `
+			UPDATE projects SET next_issue_number = next_issue_number + 1
+			WHERE id = ? RETURNING next_issue_number - 1`, n.ProjectID))
+		if err != nil {
+			return wrap(err, "number an issue in project %d", n.ProjectID)
+		}
 		now := formatTime(w.now())
 		id, err := scanID(w.q.QueryRowContext(ctx, `
-			INSERT INTO issues (project_id, author, agent_name, title, status, assignee, repo_ref, body, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			n.ProjectID, n.Author, n.AgentName, n.Title, n.Status, n.Assignee, n.RepoRef, n.Body, now, now))
+			INSERT INTO issues (project_id, number, author, agent_name, title, status, assignee, repo_ref, body, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			n.ProjectID, number, n.Author, n.AgentName, n.Title, n.Status, n.Assignee, n.RepoRef, n.Body, now, now))
 		if err != nil {
 			return wrap(err, "create issue in project %d", n.ProjectID)
 		}
@@ -202,14 +219,17 @@ func (w *Writer) DeleteIssue(ctx context.Context, id int64) error {
 }
 
 // FindIssues returns the ids of up to limit issues: first those whose number
-// starts with q, then those whose title contains it, ignoring ASCII case. In both
-// groups, issues of the given project come first. An empty q finds the newest.
+// starts with q, then those whose title contains it, ignoring ASCII case. An
+// empty q finds the newest. Unless projectID is 0, it finds only issues of that
+// project.
 func (r *Reader) FindIssues(ctx context.Context, q string, projectID int64, limit int) ([]int64, error) {
 	like := escapeLike(q)
 	rows, err := r.q.QueryContext(ctx, `
-		SELECT id FROM (SELECT id, project_id, title, ?1 <> '' AND id LIKE ?1 || '%' ESCAPE '\' AS by_number FROM issues)
+		SELECT id FROM (
+			SELECT id, number, title, ?1 <> '' AND number LIKE ?1 || '%' ESCAPE '\' AS by_number
+			FROM issues WHERE ?2 = 0 OR project_id = ?2)
 		WHERE by_number OR title LIKE '%' || ?1 || '%' ESCAPE '\'
-		ORDER BY by_number DESC, project_id = ?2 DESC, CASE WHEN by_number THEN id ELSE -id END
+		ORDER BY by_number DESC, CASE WHEN by_number THEN number WHEN ?2 <> 0 THEN -number ELSE -id END, id
 		LIMIT ?3`, like, projectID, limit)
 	ids, err := collect(rows, err, scanID)
 	return ids, wrap(err, "find issues")
@@ -221,13 +241,15 @@ type Text struct {
 	Body    string
 }
 
-// TextsWith returns the texts on other issues that contain s, by issue.
-func (r *Reader) TextsWith(ctx context.Context, s string, exceptIssue int64) ([]Text, error) {
+// TextsWith returns the texts on other issues of a project that contain s, by
+// issue.
+func (r *Reader) TextsWith(ctx context.Context, projectID int64, s string, exceptIssue int64) ([]Text, error) {
 	rows, err := r.q.QueryContext(ctx, `
-		SELECT id, body FROM issues WHERE id <> ?1 AND instr(body, ?2)
+		SELECT id, body FROM issues WHERE project_id = ?1 AND id <> ?2 AND instr(body, ?3)
 		UNION ALL
-		SELECT issue_id, body FROM comments WHERE issue_id <> ?1 AND instr(body, ?2)
-		ORDER BY 1`, exceptIssue, s)
+		SELECT c.issue_id, c.body FROM comments c JOIN issues i ON i.id = c.issue_id
+		WHERE i.project_id = ?1 AND c.issue_id <> ?2 AND instr(c.body, ?3)
+		ORDER BY 1`, projectID, exceptIssue, s)
 	texts, err := collect(rows, err, func(r row) (t Text, err error) {
 		err = r.Scan(&t.IssueID, &t.Body)
 		return t, err

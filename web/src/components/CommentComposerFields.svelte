@@ -14,14 +14,15 @@
     /** The accessible name of the text field. */
     label: string;
     placeholder?: string;
-    /** Project context for `#` issue reference suggestions. */
+    /** The project that `#42` in the text belongs to. */
     projectId?: number;
+    projectSlug?: string;
     /** Of the whole issue, for the preview. */
     attachments?: readonly Attachment[];
     /** Ctrl+Enter. The parent checks whether it can post. */
     onSubmit?: () => void;
   }
-  let { draft, label, placeholder = "", projectId, attachments = [], onSubmit }: Props = $props();
+  let { draft, label, placeholder = "", projectId, projectSlug, attachments = [], onSubmit }: Props = $props();
 
   let editor: MarkdownEditor;
   const uploads: UploadTarget = {
@@ -32,7 +33,17 @@
   onMount(() => void draft.checkFiles());
 </script>
 
-<MarkdownEditor bind:this={editor} {draft} {label} {placeholder} {attachments} {uploads} {projectId} {onSubmit}>
+<MarkdownEditor
+  bind:this={editor}
+  {draft}
+  {label}
+  {placeholder}
+  {attachments}
+  {uploads}
+  {projectId}
+  {projectSlug}
+  {onSubmit}
+>
   {#if draft.lost.length}
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-1.5 text-xs">
       <p class="min-w-0 flex-1 break-words" role="alert">

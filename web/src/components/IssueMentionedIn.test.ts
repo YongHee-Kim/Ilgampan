@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { IssueRef } from "../lib/types";
 import IssueMentionedIn from "./IssueMentionedIn.svelte";
 
-const makeRef = (id: number, extra: Partial<IssueRef> = {}): IssueRef => ({
-  id,
-  title: `Issue ${id}`,
+/** The id differs from the number, so that a mix-up shows. */
+const makeRef = (number: number, extra: Partial<IssueRef> = {}): IssueRef => ({
+  id: 1000 + number,
+  number,
+  project_id: 7,
+  title: `Issue ${number}`,
   status: "open",
   project_slug: "board",
   labels: [],
@@ -37,9 +40,9 @@ describe("IssueMentionedIn", () => {
     expect(screen.getByText("Closed")).toBeTruthy();
 
     const link14 = screen.getByRole("link", { name: /#14 Issue references/ });
-    expect(link14.getAttribute("href")).toBe("#/issues/14");
+    expect(link14.getAttribute("href")).toBe("#/issues/board/14");
 
     const link15 = screen.getByRole("link", { name: /#15 Full new issue page/ });
-    expect(link15.getAttribute("href")).toBe("#/issues/15");
+    expect(link15.getAttribute("href")).toBe("#/issues/board/15");
   });
 });

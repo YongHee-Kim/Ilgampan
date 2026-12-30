@@ -74,13 +74,18 @@ const MAX_QUERY = 200;
 const MAX_LABELS = 20;
 const MAX_PROJECT_LABELS = 100;
 const MAX_ATTACHMENTS = 200;
-const MAX_REF_IDS = 100;
+const MAX_REF_NUMBERS = 100;
 const MAX_FOUND_REFS = 8;
 
-type ProjectRow = Omit<Project, "counts">;
+interface ProjectRow extends Omit<Project, "counts"> {
+  /** Only goes up, so that the number of a deleted issue isn't used again. */
+  next_issue_number: number;
+}
 type LabelRow = Omit<Label, "issue_count">;
 interface IssueRow {
   id: number;
+  /** 1, 2, 3... in each project. */
+  number: number;
   project_id: number;
   author: Author;
   agent_name: string;
@@ -150,7 +155,14 @@ export class MockStore {
     const name = required(input, "name", "project name", MAX_NAME);
     const repoTag = line(input, "repo_tag", "repo tag", MAX_NAME);
     if (this.projects.some((p) => p.slug === slug)) throw new HttpError(409, `The slug "${slug}" is already in use.`);
-    const row = { id: ++this.lastId.project, slug, name, repo_tag: repoTag, created_at: this.stamp() };
+    const row = {
+      id: ++this.lastId.project,
+      slug,
+      name,
+      repo_tag: repoTag,
+      created_at: this.stamp(),
+      next_issue_number: 1,
+    };
     this.projects.push(row);
     for (const label of DEFAULT_LABELS) this.labels.push({ id: ++this.lastId.label, project_id: row.id, ...label });
     this.projectChanged(row.id);
@@ -252,7 +264,7 @@ export class MockStore {
       throw new HttpError(400, "project_id must be a positive whole number.");
     }
     const projectId = input.project_id as number;
-    const row: Omit<IssueRow, "id" | "created_at" | "updated_at"> = {
+    const row: Omit<IssueRow, "id" | "number" | "created_at" | "updated_at"> = {
       project_id: projectId,
       author,
       agent_name: agentName,
@@ -266,7 +278,7 @@ export class MockStore {
       body: prose(input, "body", "body"),
     };
     const names = labelNames(input);
-    this.project(projectId);
+    const project = this.project(projectId);
     row.labels = this.labelIds(projectId, names);
 
     if (files) {
@@ -279,7 +291,9 @@ export class MockStore {
       checkLength(row.body, "body", MAX_BODY);
     }
     const now = this.stamp();
-    const issue: IssueRow = { ...row, id: ++this.lastId.issue, created_at: now, updated_at: now };
+    // Taken last, so that a refused issue doesn't use up a number.
+    const number = project.next_issue_number++;
+    const issue: IssueRow = { ...row, id: ++this.lastId.issue, number, created_at: now, updated_at: now };
     this.issues.push(issue);
     for (const file of files ?? []) this.insertFile(issue, file, null, false);
     this.issueChanged(issue);
@@ -288,6 +302,19 @@ export class MockStore {
 
   getIssue(id: number): IssueDetail {
     return this.detail(this.issue(id));
+  }
+
+  /** By the number that people see. */
+  getIssueByNumber(projectSlug: string, number: number): IssueDetail {
+    const project = this.projects.find((p) => p.slug === projectSlug);
+    if (!project) {
+      if (!this.projects.length) throw new HttpError(404, "There are no projects yet. Ask the user to create one on the board.");
+      const slugs = this.projects.map((p) => p.slug).sort();
+      throw new HttpError(404, `There is no such project. Use one of: ${slugs.join(", ")}.`);
+    }
+    const row = this.issues.find((i) => i.project_id === project.id && i.number === number);
+    if (!row) throw new HttpError(404, `There is no issue #${number} in project "${projectSlug}".`);
+    return this.detail(row);
   }
 
   updateIssue(id: number, input: Input): IssueDetail {
@@ -321,33 +348,34 @@ export class MockStore {
   deleteIssue(id: number) {
     const issue = this.issue(id);
     this.removeIssue(id);
-    this.onEvent({ type: "issue.deleted", project_id: issue.project_id, issue_id: id });
+    this.onEvent({ type: "issue.deleted", ...this.named(issue) });
   }
 
   // References
 
-  /** Issues by `ids`, or the few that match `q`. */
+  /** Issues of a project by `numbers`, or the few that match `q`, only of the project if it is given. */
   getRefs(query: URLSearchParams): IssueRef[] {
-    onlyKnown(query, "field", "ids, or q and project_id", ["ids", "q", "project_id"]);
-    const [ids, q, projectId] = [query.get("ids"), query.get("q"), query.get("project_id")];
-    if (ids !== null) {
-      if (q !== null || projectId !== null) throw new HttpError(400, "Give either ids, or q and project_id, but not both.");
-      const list = ids.split(",").map((id) => positive(id, "Each of the ids"));
-      if (list.length > MAX_REF_IDS) throw new HttpError(400, `There are ${list.length} ids. The limit is ${MAX_REF_IDS}.`);
-      return [...new Set(list)].flatMap((id) => this.issues.filter((i) => i.id === id)).map((i) => this.refView(i));
-    }
-    if (q === null) throw new HttpError(400, "Give ids or q.");
+    onlyKnown(query, "field", "project_id and numbers, or q and project_id", ["project_id", "numbers", "q"]);
+    const [projectId, numbers, q] = [query.get("project_id"), query.get("numbers"), query.get("q")];
+    if (numbers !== null && q !== null) throw new HttpError(400, "Give either numbers or q, but not both.");
+    if (numbers !== null && projectId === null) throw new HttpError(400, "Give project_id with numbers.");
+    if (numbers === null && q === null) throw new HttpError(400, "Give project_id and numbers, or q.");
     const project = projectId === null ? 0 : positive(projectId, "project_id");
+    const issues = this.issues.filter((i) => !project || i.project_id === project);
+    if (numbers !== null) {
+      const list = numbers.split(",").map((number) => positive(number, "Each of the numbers"));
+      if (list.length > MAX_REF_NUMBERS) tooMany(list.length, "issue numbers", MAX_REF_NUMBERS);
+      this.project(project);
+      return [...new Set(list)].flatMap((number) => issues.filter((i) => i.number === number)).map((i) => this.refView(i));
+    }
     const words = line({ q }, "q", "search text", MAX_QUERY).toLowerCase();
-    const byNumber = (i: IssueRow) => words !== "" && String(i.id).startsWith(words);
-    // Numbers first, from the lowest, then titles from the newest. The project's own come first in both.
-    return this.issues
+    const byNumber = (i: IssueRow) => words !== "" && String(i.number).startsWith(words);
+    // Numbers first, from the lowest, then titles from the newest.
+    return issues
       .filter((i) => byNumber(i) || i.title.toLowerCase().includes(words))
       .sort(
         (a, b) =>
-          Number(byNumber(b)) - Number(byNumber(a)) ||
-          Number(b.project_id === project) - Number(a.project_id === project) ||
-          (byNumber(a) ? a.id - b.id : b.id - a.id),
+          Number(byNumber(b)) - Number(byNumber(a)) || (byNumber(a) ? a.number - b.number || a.id - b.id : b.id - a.id),
       )
       .slice(0, MAX_FOUND_REFS)
       .map((i) => this.refView(i));
@@ -439,7 +467,7 @@ export class MockStore {
     const row = this.insertFile(issue, file, null, draft);
     if (!draft) {
       issue.updated_at = row.created_at;
-      this.onEvent({ type: "attachment.created", project_id: issue.project_id, issue_id: issue.id });
+      this.onEvent({ type: "attachment.created", ...this.named(issue) });
     }
     return fileView(row);
   }
@@ -685,19 +713,19 @@ export class MockStore {
   }
 
   private commentCreated(issue: IssueRow, comment: CommentRow) {
-    this.onEvent({
-      type: "comment.created",
-      project_id: issue.project_id,
-      issue_id: issue.id,
-      kind: comment.kind,
-    });
+    this.onEvent({ type: "comment.created", ...this.named(issue), kind: comment.kind });
   }
 
   private issueChanged(issue: IssueRow) {
-    this.onEvent({ type: "issue.changed", project_id: issue.project_id, issue_id: issue.id });
+    this.onEvent({ type: "issue.changed", ...this.named(issue) });
   }
 
-  private projectView(row: ProjectRow): Project {
+  /** How events name an issue. */
+  private named({ id, number, project_id }: IssueRow) {
+    return { project_id, project_slug: this.project(project_id).slug, issue_id: id, issue_number: number };
+  }
+
+  private projectView({ next_issue_number: _, ...row }: ProjectRow): Project {
     const counts: Record<Status, number> = { open: 0, in_progress: 0, review: 0, closed: 0 };
     for (const i of this.issues) if (i.project_id === row.id) counts[i.status]++;
     return { ...row, counts };
@@ -708,17 +736,21 @@ export class MockStore {
   }
 
   private refView(row: IssueRow): IssueRef {
-    const { id, title, status, author, agent_name, created_at } = row;
-    const { slug } = this.project(row.project_id);
-    const labels = this.labelsOf(row);
-    return { id, title, status, project_slug: slug, labels, author, agent_name, created_at, excerpt: excerpt(row.body) };
+    const { id, number, project_id, title, status, author, agent_name, created_at } = row;
+    return {
+      ...{ id, number, project_id, title, status, author, agent_name, created_at },
+      project_slug: this.project(project_id).slug,
+      labels: this.labelsOf(row),
+      excerpt: excerpt(row.body),
+    };
   }
 
-  /** Other issues whose description or comments mention this one, by number. */
-  private mentionedIn(id: number): IssueRef[] {
-    const mentionsIt = (body: string) => body.includes(`#${id}`) && mentions(body).includes(id);
+  /** Other issues of the project whose description or comments mention this one, by number. */
+  private mentionedIn({ id, number, project_id }: IssueRow): IssueRef[] {
+    const mentionsIt = (body: string) => body.includes(`#${number}`) && mentions(body).includes(number);
     return this.issues
-      .filter((i) => i.id !== id && (mentionsIt(i.body) || this.commentsOf(i.id).some((c) => mentionsIt(c.body))))
+      .filter((i) => i.project_id === project_id && i.id !== id)
+      .filter((i) => mentionsIt(i.body) || this.commentsOf(i.id).some((c) => mentionsIt(c.body)))
       .map((i) => this.refView(i));
   }
 
@@ -743,7 +775,7 @@ export class MockStore {
       comments: this.commentsOf(row.id).map(commentView),
       attachments: this.files.filter((f) => f.issue_id === row.id && !f.draft).map(fileView),
       events: this.events.filter((e) => e.issue_id === row.id).map(({ issue_id: _, ...event }) => event),
-      mentioned_in: this.mentionedIn(row.id),
+      mentioned_in: this.mentionedIn(row),
     };
   }
 }
@@ -827,7 +859,7 @@ function needsChange(patch: object) {
   if (!Object.keys(patch).length) throw new HttpError(400, "There is nothing to change.");
 }
 
-function positive(value: string, name: string): number {
+export function positive(value: string, name: string): number {
   if (!/^[1-9]\d*$/.test(value)) throw new HttpError(400, `${name} must be a positive whole number.`);
   return Number(value);
 }

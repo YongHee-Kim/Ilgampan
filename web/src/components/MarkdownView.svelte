@@ -20,8 +20,11 @@
     taskDisabled?: boolean;
     /** Exact `upload:N` -> object URL map for local preview of staged images before upload. */
     localImages?: ReadonlyMap<string, string>;
+    /** The project that `#42` in the text belongs to. Preview cards need both, and without a slug it stays text. */
+    projectId?: number;
+    projectSlug?: string;
   }
-  let { text, attachments, onToggleTask, taskDisabled = false, localImages }: Props = $props();
+  let { text, attachments, onToggleTask, taskDisabled = false, localImages, projectId, projectSlug }: Props = $props();
 
   const REF_TEXT = /^#([1-9]\d{0,4})$/;
   const LOCAL_IMAGE_PATTERN = /!\[((?:\\.|[^\]\\])*)\]\(<?(upload:[1-9]\d*)>?(?:\s+"[^"]*")?\)/g;
@@ -30,8 +33,10 @@
   const uid = $props.id();
   const cardId = `${uid}-ref-card`;
 
-  // Both are strings, so that a refetch with the same content doesn't rebuild the text and lose the selection.
+  // All are plain values, so that a refetch with the same content doesn't rebuild the text and lose the selection.
   const body = $derived(text);
+  const project = $derived(projectId);
+  const slug = $derived(projectSlug);
   const playable = $derived(
     JSON.stringify(
       attachments
@@ -45,11 +50,11 @@
   );
 
   let container = $state<HTMLDivElement>();
-  let refIds = $state.raw<number[]>([]);
-  let activeCard = $state.raw<{ id: number; anchor: HTMLAnchorElement } | null>(null);
+  let refNumbers = $state.raw<number[]>([]);
+  let activeCard = $state.raw<{ project: number; number: number; anchor: HTMLAnchorElement } | null>(null);
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const activeRef = $derived(activeCard ? getRef(activeCard.id) : null);
+  const activeRef = $derived(activeCard ? getRef(activeCard.project, activeCard.number) : null);
 
   function cancelClose() {
     if (closeTimer !== undefined) {
@@ -66,13 +71,13 @@
     }
   }
 
-  function openCard(id: number, anchor: HTMLAnchorElement) {
+  function openCard(project: number, number: number, anchor: HTMLAnchorElement) {
     cancelClose();
     if (activeCard && activeCard.anchor !== anchor) {
       activeCard.anchor.removeAttribute("aria-describedby");
     }
-    activeCard = { id, anchor };
-    void loadRefs([id]);
+    activeCard = { project, number, anchor };
+    void loadRefs(project, [number]);
   }
 
   function scheduleClose(from: Element | null, relatedTarget: EventTarget | null) {
@@ -121,15 +126,14 @@
 
   // Expand standalone `#N` list items inline once their IssueRef metadata loads.
   $effect(() => {
-    if (!container) return;
+    if (!container || project === undefined) return;
     const loaded = new Map<number, IssueRef>();
-    for (const id of refIds) {
-      const ref = getRef(id);
-      if (ref) loaded.set(id, ref);
+    for (const number of refNumbers) {
+      const ref = getRef(project, number);
+      if (ref) loaded.set(number, ref);
     }
-    for (const link of container.querySelectorAll<HTMLAnchorElement>('a[data-standalone="1"][data-ref-id]')) {
-      const id = Number(link.dataset.refId);
-      const ref = loaded.get(id);
+    for (const link of container.querySelectorAll<HTMLAnchorElement>('a[data-standalone="1"][data-ref-number]')) {
+      const ref = loaded.get(Number(link.dataset.refNumber));
       if (!ref) continue;
       applyStandaloneRef(link, ref);
     }
@@ -169,7 +173,7 @@
       return box;
     }
 
-    const fragment = renderMarkdown(body, { timestamp, copy, task: withTasks ? task : undefined });
+    const fragment = renderMarkdown(body, { projectSlug: slug, timestamp, copy, task: withTasks ? task : undefined });
     if (localMap?.size) replaceLocalImages(fragment, localMap);
 
     // Give each interactive checkbox an accessible label derived from its task item text.
@@ -183,23 +187,25 @@
     }
 
     // Wire issue reference links (`#N`) for preview cards and standalone list-item expansion.
-    const foundIds = new Set<number>();
+    const found = new Set<number>();
+    const refProject = project;
     for (const link of fragment.querySelectorAll<HTMLAnchorElement>('a[href^="#/issues/"]')) {
+      if (refProject === undefined || !slug) break;
       const match = REF_TEXT.exec(link.textContent ?? "");
       if (!match) continue;
-      const id = Number(match[1]);
-      if (link.getAttribute("href") !== issueHref(id)) continue;
-      foundIds.add(id);
-      link.dataset.refId = String(id);
+      const number = Number(match[1]);
+      if (link.getAttribute("href") !== issueHref(slug, number)) continue;
+      found.add(number);
+      link.dataset.refNumber = String(number);
       if (isStandaloneRefLink(link)) link.dataset.standalone = "1";
 
-      link.addEventListener("mouseenter", () => openCard(id, link));
-      link.addEventListener("mouseover", () => openCard(id, link));
+      link.addEventListener("mouseenter", () => openCard(refProject, number, link));
+      link.addEventListener("mouseover", () => openCard(refProject, number, link));
       link.addEventListener("mouseleave", (event) => scheduleClose(link, event.relatedTarget));
       link.addEventListener("mouseout", (event) => {
         if (!link.contains(event.relatedTarget as Node | null)) scheduleClose(link, event.relatedTarget);
       });
-      link.addEventListener("focus", () => openCard(id, link));
+      link.addEventListener("focus", () => openCard(refProject, number, link));
       link.addEventListener("blur", (event) => {
         if (!isCardOrAnchor(event.relatedTarget, link)) closeCard();
       });
@@ -212,9 +218,9 @@
       if (activeCard && !activeCard.anchor.isConnected) closeCard();
     });
 
-    const ids = [...foundIds];
-    refIds = ids;
-    if (ids.length) void loadRefs(ids);
+    const numbers = [...found];
+    refNumbers = numbers;
+    if (refProject !== undefined && numbers.length) void loadRefs(refProject, numbers);
   }
 
   /** Replaces exact `upload:N` image placeholders strictly post-sanitization, outside code elements. */
@@ -280,7 +286,7 @@
     title.textContent = ref.title;
     const num = document.createElement("span");
     num.className = "md-ref-num";
-    num.textContent = `#${ref.id}`;
+    num.textContent = `#${ref.number}`;
     link.replaceChildren(badge, " ", title, " ", num);
   }
 

@@ -48,7 +48,7 @@
   onclose={onCancel}
   {@attach (el) => el.showModal()}
 >
-  <h2 id="{uid}-title" class="mb-2 text-base font-semibold break-words">Delete #{issue.id} {issue.title}?</h2>
+  <h2 id="{uid}-title" class="mb-2 text-base font-semibold break-words">Delete #{issue.number} {issue.title}?</h2>
   <p id="{uid}-text" class="mb-4">
     {lost ? `This also deletes its ${lost}.` : "The issue has no comments or files."} You can't undo this.
   </p>

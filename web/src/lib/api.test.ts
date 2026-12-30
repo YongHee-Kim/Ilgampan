@@ -8,6 +8,7 @@ import {
   deleteProject,
   editComment,
   getIssue,
+  getIssueById,
   getRefs,
   listIssues,
   listLabels,
@@ -37,19 +38,19 @@ describe("requests", () => {
 
   it("copes with an error that isn't JSON", async () => {
     stubFetch(async () => new Response("<h1>Bad gateway</h1>", { status: 502 }));
-    await expect(getIssue(1)).rejects.toMatchObject({ status: 502, message: "The request failed (502)." });
+    await expect(getIssue("piano", 1)).rejects.toMatchObject({ status: 502, message: "The request failed (502)." });
   });
 
   it("reports an unreachable board as status 0", async () => {
     stubFetch(async () => Promise.reject(new TypeError("Failed to fetch")));
-    await expect(getIssue(1)).rejects.toMatchObject({ name: "ApiError", status: 0 });
+    await expect(getIssue("piano", 1)).rejects.toMatchObject({ name: "ApiError", status: 0 });
   });
 
   it("passes an abort through unchanged", async () => {
     const abort = new AbortController();
     abort.abort();
     stubFetch(async () => Promise.reject(abort.signal.reason));
-    await expect(getIssue(1, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(getIssue("piano", 1, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("accepts an empty 204 reply", async () => {
@@ -69,7 +70,9 @@ describe("requests", () => {
     ["createLabel", () => createLabel(3, { name: "ui", colour: "#112233" }), "POST", "/api/projects/3/labels", { name: "ui", colour: "#112233" }],
     ["updateLabel", () => updateLabel(4, { name: "gui" }), "PATCH", "/api/labels/4", { name: "gui" }],
     ["editComment", () => editComment(5, { body: "x", attachment_ids: [6] }), "PATCH", "/api/comments/5", { body: "x", attachment_ids: [6] }],
-    ["getRefs by id", () => getRefs({ ids: [1, 2, 3] }), "GET", "/api/refs?ids=1,2,3"],
+    ["getIssue", () => getIssue("piano", 42), "GET", "/api/issues/piano/42"],
+    ["getIssueById", () => getIssueById(42), "GET", "/api/issues/42"],
+    ["getRefs by number", () => getRefs({ project_id: 2, numbers: [1, 2, 3] }), "GET", "/api/refs?project_id=2&numbers=1,2,3"],
     ["getRefs by text", () => getRefs({ q: "a&b #1", project_id: 2 }), "GET", "/api/refs?q=a%26b+%231&project_id=2"],
     ["getRefs without a project", () => getRefs({ q: "" }), "GET", "/api/refs?q="],
     ["createIssue", () => createIssue({ project_id: 1, title: "x", assignee: "" }), "POST", "/api/issues", { project_id: 1, title: "x", assignee: "" }],
@@ -96,7 +99,7 @@ describe("requests", () => {
 
   it("asks for no references without a request", async () => {
     const fetch = stubFetch(async () => Response.json([]));
-    await expect(getRefs({ ids: [] })).resolves.toEqual([]);
+    await expect(getRefs({ project_id: 1, numbers: [] })).resolves.toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -104,7 +107,7 @@ describe("requests", () => {
     const fetch = stubFetch(async () => Response.json([]));
     const { signal } = new AbortController();
     await listLabels(1, signal);
-    await getRefs({ ids: [1] }, signal);
+    await getRefs({ project_id: 1, numbers: [1] }, signal);
     await getRefs({ q: "x" }, signal);
     await createIssue({ project_id: 1, title: "x" }, undefined, signal);
     expect(fetch.mock.calls.map(([, init]) => init?.signal)).toEqual([signal, signal, signal, signal]);
@@ -253,16 +256,19 @@ describe("subscribeEvents", () => {
   it("delivers typed events and doesn't ask for a refetch on first connect", () => {
     const a = subscribe();
     streams[0].open();
-    streams[0].send("comment.created", { project_id: 1, issue_id: 42, kind: "note" });
+    streams[0].send("comment.created", { project_id: 1, project_slug: "piano", issue_id: 42, issue_number: 7, kind: "note" });
     expect(a.onEvent).toHaveBeenCalledExactlyOnceWith({
       type: "comment.created",
       project_id: 1,
+      project_slug: "piano",
       issue_id: 42,
+      issue_number: 7,
       kind: "note",
     });
     expect(a.onReconnect).not.toHaveBeenCalled();
-    streams[0].send("issue.deleted", { project_id: 1, issue_id: 42 });
-    expect(a.onEvent).toHaveBeenLastCalledWith({ type: "issue.deleted", project_id: 1, issue_id: 42 });
+    const issue = { project_id: 1, project_slug: "piano", issue_id: 42, issue_number: 7 };
+    streams[0].send("issue.deleted", issue);
+    expect(a.onEvent).toHaveBeenLastCalledWith({ type: "issue.deleted", ...issue });
   });
 
   it("closes while hidden, then reopens and asks for a refetch", () => {

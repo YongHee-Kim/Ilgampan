@@ -163,19 +163,20 @@ it("answers with exactly the fields of the contract", () => {
   store.createIssue({ project_id: 1, title: "Other", body: `#${issueId}` });
   const fields = (value: object) => Object.keys(value).sort();
   const summary = [
-    ...["id", "project_id", "project_slug", "author", "agent_name", "title", "status", "labels", "assignee", "repo_ref"],
+    ...["id", "number", "project_id", "project_slug", "author", "agent_name", "title", "status", "labels", "assignee", "repo_ref"],
     ...["created_at", "updated_at", "comment_count", "attachment_count", "latest_verdict", "waiting_on"],
   ];
   const issue = store.getIssue(issueId);
   expect(fields(store.listIssues(new URLSearchParams())[0])).toEqual([...summary].sort());
   expect(fields(issue)).toEqual([...summary, "body", "comments", "attachments", "events", "mentioned_in"].sort());
-  expect(fields(issue)).toHaveLength(21);
+  expect(fields(issue)).toHaveLength(22);
   expect(fields(issue.labels[0])).toEqual(["colour", "description", "name"]);
   expect(fields(issue.events[0])).toEqual(["agent_name", "author", "created_at", "id", "kind", "new", "old"]);
   expect(fields(issue.mentioned_in[0])).toEqual(
-    ["agent_name", "author", "created_at", "excerpt", "id", "labels", "project_slug", "status", "title"],
+    ["agent_name", "author", "created_at", "excerpt", "id", "labels", "number", "project_id", "project_slug", "status", "title"],
   );
   expect(issue.comments[0].edited_at).toBe("");
+  expect(fields(store.listProjects()[0])).toEqual(["counts", "created_at", "id", "name", "repo_tag", "slug"]);
   expect(fields(store.listLabels(1)[0])).toEqual(["colour", "description", "id", "issue_count", "name", "project_id"]);
 });
 
@@ -391,7 +392,7 @@ describe("changes to an issue", () => {
     events.length = 0;
     const issue = store.updateIssue(issueId, { attachment_ids: [draft.id, draft.id] });
     expect(issue.attachments).toMatchObject([{ id: draft.id, comment_id: null }]);
-    expect(events).toEqual([{ type: "issue.changed", project_id: 1, issue_id: issueId }]);
+    expect(events).toEqual([{ type: "issue.changed", project_id: 1, project_slug: "demo", issue_id: issueId, issue_number: 1 }]);
     expect(() => store.updateIssue(issueId, { attachment_ids: [draft.id] })).toThrow(status(400));
 
     const version = { ...png, set: "a", version: "1" };
@@ -421,7 +422,7 @@ describe("a new issue with files", () => {
       { filename: "b.txt", comment_id: null },
     ]);
     expect(store.media(b.id).data.toString()).toBe("b.txt");
-    expect(events).toEqual([{ type: "issue.changed", project_id: 1, issue_id: issue.id }]);
+    expect(events).toEqual([{ type: "issue.changed", project_id: 1, project_slug: "demo", issue_id: issue.id, issue_number: 2 }]);
   });
 
   it("leaves nothing if a number has no file", () => {
@@ -447,13 +448,13 @@ it("deletes an issue with all that is in it", () => {
   expect(ids(store.getIssue(other).mentioned_in)).toEqual([issueId]);
   events.length = 0;
   store.deleteIssue(issueId);
-  expect(events).toEqual([{ type: "issue.deleted", project_id: 1, issue_id: issueId }]);
+  expect(events).toEqual([{ type: "issue.deleted", project_id: 1, project_slug: "demo", issue_id: issueId, issue_number: 1 }]);
   expect(() => store.getIssue(issueId)).toThrow(status(404));
   expect(() => store.deleteIssue(issueId)).toThrow(status(404));
   expect(() => store.media(file.id)).toThrow(status(404));
   expect(() => store.editComment(comment.id, { body: "y" })).toThrow(status(404));
   expect(store.getIssue(other).mentioned_in).toEqual([]);
-  expect(store.createIssue({ project_id: 1, title: "Next" }).id).toBe(other + 1); // Numbers aren't used again.
+  expect(store.createIssue({ project_id: 1, title: "Next" }).number).toBe(3); // Numbers aren't used again.
 });
 
 describe("edited comments", () => {
@@ -467,7 +468,7 @@ describe("edited comments", () => {
     expect(store.editComment(id, { body: "First \n" }).edited_at).toBe(""); // The same text
     expect(events).toEqual([]);
     expect(store.editComment(id, { body: "  Better\n" })).toMatchObject({ id, body: "  Better", created_at, edited_at });
-    expect(events).toEqual([{ type: "issue.changed", project_id: 1, issue_id: issueId }]);
+    expect(events).toEqual([{ type: "issue.changed", project_id: 1, project_slug: "demo", issue_id: issueId, issue_number: 1 }]);
     expect(store.getIssue(issueId)).toMatchObject({ updated_at: edited_at, waiting_on: "", comment_count: 2 });
 
     expect(() => store.editComment(id, { body: " " })).toThrow(status(400));
@@ -492,22 +493,32 @@ describe("references", () => {
 
   it("are found by number, in the order given", () => {
     const { id } = store.createIssue({ project_id: 1, title: "Echo", body: "**Too** long\n\n![](/api/media/1)", labels: ["bug"] });
-    expect(ids(refs(`ids=${id},99,${issueId},${id}`))).toEqual([id, issueId]);
-    expect(refs(`ids=${id}`)[0]).toMatchObject({ title: "Echo", excerpt: "Too long", project_slug: "demo", labels: [{ name: "bug" }] });
-    for (const bad of ["", "ids=", "ids=1,", "ids=0", "ids=01", "ids=1&q=x", "ids=1&project_id=1", "project_id=1", "q=a&limit=5", "ids=1&ids=2", `ids=${"1,".repeat(100)}1`]) {
-      expect(() => refs(bad), bad).toThrow(status(400));
-    }
+    expect(ids(refs("project_id=1&numbers=2,99,1,2"))).toEqual([id, issueId]);
+    expect(refs("project_id=1&numbers=2")[0]).toMatchObject({
+      ...{ id, number: 2, project_id: 1, project_slug: "demo" },
+      ...{ title: "Echo", excerpt: "Too long", labels: [{ name: "bug" }] },
+    });
+    const numbers = ["", "1,", "0", "01", "x", "1.0", `${"1,".repeat(100)}1`].map((list) => `project_id=1&numbers=${list}`);
+    const others = [
+      ...["", "project_id=1", "numbers=1", "numbers=1&q=x", "project_id=1&numbers=1&q=x", "project_id=0&numbers=1"],
+      ...["ids=1", "project_id=1&ids=1", "q=a&limit=5", "project_id=1&numbers=1&numbers=2"],
+    ];
+    for (const bad of [...numbers, ...others]) expect(() => refs(bad), bad).toThrow(status(400));
+    expect(() => refs("project_id=9&numbers=1")).toThrow(status(404));
   });
 
   // The same as TestFindRefs in internal/board/refs_test.go.
-  it("are found by text: numbers first, then titles from the newest, with the project's own first", () => {
+  it("are found by text: numbers first, then titles from the newest, only in the project if one is given", () => {
     store = new MockStore();
     for (const slug of ["audio", "core"]) store.createProject({ slug, name: slug });
     const titles: Record<number, string> = { 3: "Echo 2", 4: "Echo 2", 5: "100% done" };
+    // Odd ids are #1 to #11 in audio, and even ones in core.
     for (let i = 1; i <= 22; i++) store.createIssue({ project_id: i % 2 ? 1 : 2, title: titles[i] ?? "Knock" });
-    expect(ids(refs("q=2"))).toEqual([2, 20, 21, 22, 4, 3]);
-    expect(ids(refs("q=2&project_id=2"))).toEqual([2, 20, 22, 21, 4, 3]);
-    expect(ids(refs("q=2&project_id=1"))).toEqual([21, 2, 20, 22, 3, 4]);
+    expect(ids(refs("q=2"))).toEqual([3, 4]);
+    expect(ids(refs("q=1"))).toEqual([1, 2, 19, 20, 21, 22, 5]);
+    expect(ids(refs("q=1&project_id=2"))).toEqual([2, 20, 22]);
+    expect(ids(refs("q=1&project_id=1"))).toEqual([1, 19, 21, 5]);
+    expect(ids(refs("q=22"))).toEqual([]); // An id, but not a number
     expect(ids(refs("q=+ECHO++2+"))).toEqual([4, 3]);
     expect(ids(refs("q=%25"))).toEqual([5]);
     expect(ids(refs("q=knock"))).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
@@ -528,6 +539,67 @@ describe("references", () => {
   });
 });
 
+describe("numbers", () => {
+  const create = (project_id: number, more: object = {}) => store.createIssue({ project_id, title: "x", ...more });
+
+  it("count from 1 in each project, and are never used again", () => {
+    const other = store.createProject({ slug: "other", name: "Other" }).id;
+    expect(store.getIssue(issueId)).toMatchObject({ number: 1, project_slug: "demo" });
+    const first = create(other);
+    expect(first).toMatchObject({ id: issueId + 1, number: 1, project_slug: "other" });
+    expect([create(1).number, create(other).number, create(1).number]).toEqual([2, 2, 3]);
+
+    store.deleteIssue(store.getIssueByNumber("demo", 3).id);
+    expect(create(1).number).toBe(4);
+    for (const { id } of store.listIssues(new URLSearchParams("project_id=1"))) store.deleteIssue(id);
+    expect(create(1).number).toBe(5);
+    expect(() => create(1, { labels: ["none"] })).toThrow(status(400));
+    expect(() => create(1, { title: " " })).toThrow(status(400));
+    expect(create(1).number).toBe(6); // A refused issue takes none.
+    expect(create(other).number).toBe(3);
+  });
+
+  it("find an issue only in its own project", () => {
+    const other = store.createProject({ slug: "other", name: "Other" }).id;
+    const { id } = create(other);
+    expect(store.getIssueByNumber("demo", 1)).toEqual(store.getIssue(issueId));
+    expect(store.getIssueByNumber("other", 1)).toEqual(store.getIssue(id));
+    const missing = (message: string) => expect.objectContaining({ status: 404, message });
+    expect(() => store.getIssueByNumber("other", id)).toThrow(missing(`There is no issue #${id} in project "other".`));
+    expect(() => store.getIssueByNumber("nope", 1)).toThrow(missing("There is no such project. Use one of: demo, other."));
+  });
+
+  it("mean an issue of the same project in a text", () => {
+    const other = store.createProject({ slug: "other", name: "Other" }).id;
+    const target = create(other).id;
+    const mention = create(other, { body: "See #1" });
+    const here = create(1, { body: "See #1" });
+    expect(store.getIssue(target).mentioned_in).toMatchObject([{ id: mention.id, number: 2, project_id: other, project_slug: "other" }]);
+    expect(ids(store.getIssue(issueId).mentioned_in)).toEqual([here.id]);
+    const found = (query: string) => ids(store.getRefs(new URLSearchParams(query)));
+    expect([found(`project_id=1&numbers=1,2`), found(`project_id=${other}&numbers=1,2`)]).toEqual([
+      [issueId, here.id],
+      [target, mention.id],
+    ]);
+  });
+
+  it("are in each event of an issue, with the project's slug", () => {
+    const other = store.createProject({ slug: "other", name: "Other" }).id;
+    events.length = 0;
+    const { id } = create(other);
+    store.addComment(id, { body: "x" });
+    store.addAttachment(id, png);
+    store.deleteIssue(id);
+    const issue = { project_id: other, project_slug: "other", issue_id: id, issue_number: 1 };
+    expect(events).toEqual([
+      { type: "issue.changed", ...issue },
+      { type: "comment.created", ...issue, kind: "note" },
+      { type: "attachment.created", ...issue },
+      { type: "issue.deleted", ...issue },
+    ]);
+  });
+});
+
 it("seeds labels, assignees, history and references", () => {
   const seeded = seededStore();
   const issues = seeded.listIssues(new URLSearchParams()).map((i) => seeded.getIssue(i.id));
@@ -535,6 +607,7 @@ it("seeds labels, assignees, history and references", () => {
   expect(all((i) => [i.assignee])).toEqual(new Set(["", "human", "agent"]));
   expect(all((i) => i.events.map((e) => e.kind))).toEqual(new Set(["status", "title", "assignee", "label_added", "label_removed"]));
   expect(issues.some((i) => i.mentioned_in.length > 1)).toBe(true);
+  expect(issues.filter((i) => i.number === 1).map((i) => i.project_slug).sort()).toEqual(["piano-synth", "shader-lab"]);
   expect(issues.some((i) => i.comments.some((c) => c.edited_at))).toBe(true);
   expect(all((i) => i.labels.map((l) => l.colour)).size).toBeGreaterThan(8);
 });

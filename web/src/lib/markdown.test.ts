@@ -141,9 +141,11 @@ async function nothingRan() {
   expect((window as unknown as Record<string, unknown>).__unsafe).toBeUndefined();
 }
 
+/** In a project, so that #42 becomes a link. */
+const IN_PROJECT = { projectSlug: "demo" };
 const html = (text: string) => {
   const box = document.createElement("div");
-  box.append(renderMarkdown(text));
+  box.append(renderMarkdown(text, IN_PROJECT));
   return box.innerHTML;
 };
 
@@ -171,7 +173,7 @@ describe("hostile text", () => {
   ];
   it.each(places)("is harmless %s", async (_name, place) => {
     for (const payload of HTML) {
-      const fragment = renderMarkdown(place(payload));
+      const fragment = renderMarkdown(place(payload), IN_PROJECT);
       expectSafe(fragment);
       run(fragment);
     }
@@ -187,7 +189,7 @@ describe("hostile text", () => {
 
   it.each(JS_URLS)("refuses the address %j", async (url) => {
     for (const text of [`[x](${url})`, `[x](<${url}>)`, `![x](${url})`, `<${url}>`, `[x][r]\n\n[r]: ${url}`, `[x][r]\n\n[r]: <${url}>`]) {
-      const fragment = renderMarkdown(text);
+      const fragment = renderMarkdown(text, IN_PROJECT);
       expectSafe(fragment);
       expect(fragment.querySelector("img")).toBeNull();
       for (const link of fragment.querySelectorAll("a")) expect(link.protocol).toMatch(/^https?:$/);
@@ -263,21 +265,30 @@ describe("links", () => {
 
   it("keeps mail and board links in this tab", () => {
     expect(html("[x](mailto:a@example.com)")).toContain('<a href="mailto:a@example.com" rel="noopener noreferrer">');
-    expect(html("[x](#/issues/3)")).toContain('<a href="#/issues/3">x</a>');
+    expect(html("[x](#/issues/demo/3)")).toContain('<a href="#/issues/demo/3">x</a>');
     expect(html("[x](#/issues?status=open)")).toContain('<a href="#/issues?status=open">');
   });
 
   it.each(["#42", "see #42.", "(#42)", "**#42**", "#42, then", "after #42's fix", "- #42", "#42-#43", "#42: done"])("links the issue in %j", (text) => {
-    expect(renderMarkdown(text).querySelector("a")?.getAttribute("href")).toBe("#/issues/42");
+    expect(renderMarkdown(text, IN_PROJECT).querySelector("a")?.getAttribute("href")).toBe("#/issues/demo/42");
+  });
+
+  it("links to the project that is given, and leaves #42 as text without one", () => {
+    expect(renderMarkdown("see #42", { projectSlug: "other-1" }).querySelector("a")?.getAttribute("href")).toBe("#/issues/other-1/42");
+    for (const options of [undefined, {}, { projectSlug: undefined }, { projectSlug: "" }]) {
+      const fragment = renderMarkdown("see #42 and **#7**", options);
+      expect(fragment.querySelector("a")).toBeNull();
+      expect(fragment.textContent).toBe("see #42 and #7\n");
+    }
   });
 
   it.each(["C#4", "a#42", "#0", "#042", "#fff", "#4a2", "#112233", "#42.5", "#42px", "##42", "&#42;", "`#42`", "```\n#42\n```", "x/y#42"])(
     "does not link %j",
-    (text) => expect(renderMarkdown(text).querySelector("a")).toBeNull(),
+    (text) => expect(renderMarkdown(text, IN_PROJECT).querySelector("a")).toBeNull(),
   );
 
   it("does not put a link in a link", () => {
-    expect(renderMarkdown("[see #42](https://example.com)").querySelectorAll("a")).toHaveLength(1);
+    expect(renderMarkdown("[see #42](https://example.com)", IN_PROJECT).querySelectorAll("a")).toHaveLength(1);
   });
 });
 
@@ -290,8 +301,8 @@ describe("mentions of issues, as the server finds them", () => {
 
   it.each(examples)("$about: $text", ({ text, mentions }) => {
     // A link that was written out, such as [a #2](#/issues/2), isn't a mention.
-    const found = [...renderMarkdown(text).querySelectorAll("a")]
-      .filter((a) => /^#\d+$/.test(a.textContent) && a.getAttribute("href") === `#/issues/${a.textContent.slice(1)}`)
+    const found = [...renderMarkdown(text, IN_PROJECT).querySelectorAll("a")]
+      .filter((a) => /^#\d+$/.test(a.textContent) && a.getAttribute("href") === `#/issues/demo/${a.textContent.slice(1)}`)
       .map((a) => Number(a.textContent.slice(1)));
     expect([...new Set(found)]).toEqual(mentions);
   });

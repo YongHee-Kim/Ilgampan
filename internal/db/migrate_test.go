@@ -71,14 +71,14 @@ func TestUpgradeMakesABackup(t *testing.T) {
 	}
 	useMigrations(t, later("CREATE TABLE extra (x);")...)
 	upgraded := openAt(t, path, clock.Now)
-	if v := userVersion(t, upgraded); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := userVersion(t, upgraded); v != 4 {
+		t.Errorf("version = %d, want 4", v)
 	}
-	first := path + ".v2-2026-12-29-213000.backup"
+	first := path + ".v3-2026-12-29-213000.backup"
 	if got := backups(t, path); len(got) != 1 || got[0] != first {
 		t.Fatalf("backups %q, want %q", got, first)
 	}
-	wantBackup(t, first, 2, 2)
+	wantBackup(t, first, 3, 2)
 	if s := logged.String(); strings.Count(s, "\n") != 1 || !strings.Contains(s, first) {
 		t.Errorf("logged %q", s)
 	}
@@ -100,7 +100,7 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 	released := migrations
 	useMigrations(t, later("CREATE TABLE extra (x); DELETE FROM projects;", "SELECT * FROM missing;")...)
 	for range 2 { // At the same second, so that the names would be the same.
-		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), "migration 4") {
+		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), "migration 5") {
 			t.Fatalf("got %v", err)
 		}
 	}
@@ -109,7 +109,7 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 		t.Fatalf("backups: %q", got)
 	}
 	for _, b := range got {
-		wantBackup(t, b, 2, 1)
+		wantBackup(t, b, 3, 1)
 	}
 
 	migrations = released
@@ -130,8 +130,8 @@ func TestNoUpgradeWithoutABackup(t *testing.T) {
 	if _, err := Open(t.Context(), path, newClock().Now); err == nil || !strings.Contains(err.Error(), "backing it up failed") {
 		t.Fatalf("got %v", err)
 	}
-	if v := userVersion(t, d); v != 2 {
-		t.Errorf("version = %d, want 2", v)
+	if v := userVersion(t, d); v != 3 {
+		t.Errorf("version = %d, want 3", v)
 	}
 }
 

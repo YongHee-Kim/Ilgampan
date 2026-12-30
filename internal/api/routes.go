@@ -32,6 +32,7 @@ func BoardRoutes(b *board.Board) func(*http.ServeMux) {
 		mux.HandleFunc("GET /api/issues", answer(http.StatusOK, s.listIssues))
 		mux.HandleFunc("POST /api/issues", answer(http.StatusCreated, s.createIssue))
 		mux.HandleFunc("GET /api/issues/{id}", answer(http.StatusOK, s.getIssue))
+		mux.HandleFunc("GET /api/issues/{project}/{number}", answer(http.StatusOK, s.getIssueByNumber))
 		mux.HandleFunc("PATCH /api/issues/{id}", answer(http.StatusOK, s.updateIssue))
 		mux.HandleFunc("DELETE /api/issues/{id}", answer(http.StatusNoContent, s.deleteIssue))
 		mux.HandleFunc("POST /api/issues/{id}/comments", answer(http.StatusCreated, s.addComment))
@@ -176,6 +177,17 @@ func (s *service) getIssue(r *http.Request) (any, error) {
 		return nil, err
 	}
 	d, err := s.board.Issue(r.Context(), id, board.CommentRange{})
+	return detailJSON(d), err
+}
+
+// getIssueByNumber finds the issue by the project's slug and the number that
+// people see. All other addresses of an issue have its id.
+func (s *service) getIssueByNumber(r *http.Request) (any, error) {
+	number, err := parseID("The issue number", r.PathValue("number"))
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.board.IssueByNumber(r.Context(), r.PathValue("project"), number, board.CommentRange{})
 	return detailJSON(d), err
 }
 

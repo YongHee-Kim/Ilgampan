@@ -119,6 +119,47 @@ func TestIssues(t *testing.T) {
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"x","assignee":null}`).refused(400, "null")
 }
 
+func TestIssuesByNumber(t *testing.T) {
+	e := newEnv(t, testLimit)
+	e.project("audio")
+	e.project("core")
+	e.json("POST", "/api/issues", `{"project_id":1,"title":"audio 1"}`)
+	e.json("POST", "/api/issues", `{"project_id":2,"title":"core 1","body":"b"}`)
+	e.json("POST", "/api/issues", `{"project_id":2,"title":"core 2"}`)
+	e.json("POST", "/api/issues/2/comments", `{"body":"x"}`)
+	for path, want := range map[string]struct {
+		id, number int64
+		title      string
+	}{
+		"audio/1": {1, 1, "audio 1"}, "core/1": {2, 1, "core 1"}, "core/2": {3, 2, "core 2"},
+	} {
+		var d, byID issueDetail
+		r := e.get("/api/issues/" + path)
+		r.into(200, &d)
+		slug, _, _ := strings.Cut(path, "/")
+		if d.ID != want.id || d.Number != want.number || d.Title != want.title || d.ProjectSlug != slug {
+			t.Errorf("%s: got %+v", path, d)
+		}
+		same := e.get("/api/issues/" + itoa(want.id))
+		if same.into(200, &byID); !bytes.Equal(r.body, same.body) {
+			t.Errorf("%s: got %s, but by id %s", path, r.body, same.body)
+		}
+	}
+	var list []issueSummary
+	e.get("/api/issues?project_id=2").into(200, &list)
+	numbers := each(list, func(i issueSummary) int64 { return i.Number })
+	if slices.Sort(numbers); !slices.Equal(numbers, []int64{1, 2}) {
+		t.Errorf("the list has the numbers %v", numbers)
+	}
+
+	for _, number := range []string{"0", "-1", "abc", "1.0", "+1", "01", "99999999999999999999", "%20"} {
+		e.get("/api/issues/audio/"+number).refused(400, "The issue number must be a positive whole number")
+	}
+	e.get("/api/issues/nope/1").refused(404, "Use one of: audio, core")
+	e.get("/api/issues/1/1").refused(404, "Use one of: audio, core") // A slug, not an id
+	e.get("/api/issues/audio/2").refused(404, `no issue #2 in project "audio"`)
+}
+
 func TestNewIssuesAreAssignedToAnAgentByDefault(t *testing.T) {
 	e := newEnv(t, testLimit)
 	e.project("audio")
@@ -293,7 +334,8 @@ func TestAddresses(t *testing.T) {
 	}
 	for _, tc := range [][2]string{
 		{"PUT", "/api/issues/1"}, {"DELETE", "/api/comments/1"}, {"GET", "/api/labels/1"}, {"POST", "/api/refs"}, {"DELETE", "/api/projects"}, {"GET", "/api/projects/1"},
-		{"GET", "/api/issues/1/comments"}, {"POST", "/api/media/1"}, {"GET", "/api/issues/"}, {"GET", "/api/issues/1/nope"},
+		{"POST", "/api/media/1"}, {"GET", "/api/issues/"}, {"GET", "/api/issues/audio/1/nope"},
+		{"PATCH", "/api/issues/audio/1"}, {"DELETE", "/api/issues/audio/1"}, {"POST", "/api/issues/1/nope"},
 	} {
 		e.send(tc[0], tc[1], nil).refused(404, "Nothing here")
 	}

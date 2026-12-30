@@ -93,7 +93,7 @@ func TestIssueFields(t *testing.T) {
 	}))
 	want := Issue{
 		IssueSummary: IssueSummary{
-			ID: is.ID, ProjectID: p.ID, ProjectSlug: "p", Author: AuthorAgent, AgentName: "claude",
+			ID: is.ID, Number: 1, ProjectID: p.ID, ProjectSlug: "p", Author: AuthorAgent, AgentName: "claude",
 			Title: "T", Status: StatusOpen, Labels: []IssueLabel{label("audio"), label("dsp")}, RepoRef: "main",
 			CreatedAt: created, UpdatedAt: created,
 		},

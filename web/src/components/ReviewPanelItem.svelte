@@ -16,8 +16,11 @@
     attachments: Attachment[];
     /** Of the whole issue, for timestamps. */
     issueAttachments: Attachment[];
+    /** The project that `#42` in the text belongs to. */
+    projectId: number;
+    projectSlug: string;
   }
-  let { item, draft, attachments, issueAttachments }: Props = $props();
+  let { item, draft, attachments, issueAttachments, projectId, projectSlug }: Props = $props();
 
   const MARKS = [
     { mark: "pass", text: "Pass", pressed: "border-pass bg-pass text-on-solid" },
@@ -48,7 +51,9 @@
 <li class="rounded-md border border-line">
   <div class="flex gap-2 rounded-t-md border-b border-line bg-surface px-3 py-1.5 font-semibold">
     <span class="text-muted">{item.position}.</span>
-    <div class="min-w-0 flex-1"><MarkdownView text={item.text} attachments={issueAttachments} /></div>
+    <div class="min-w-0 flex-1">
+      <MarkdownView text={item.text} attachments={issueAttachments} {projectId} {projectSlug} />
+    </div>
   </div>
   {#if item.sets.length}
     <div class="px-3 pt-2"><Attachments {attachments} sets={item.sets} /></div>

@@ -67,7 +67,7 @@ func TestReadOnlyDatabaseIsNamed(t *testing.T) {
 	e.wantNamed(err, "can't write to its data folder")
 	_, err = e.AddNote(t.Context(), issue.ID, NewNote{Body: "Hello"})
 	e.wantNamed(err, "can't write to its data folder")
-	_, err = e.AgentReply(t.Context(), issue.ID, AgentReply{Body: "Hello"})
+	_, err = e.postReply(t.Context(), issue.ID, AgentReply{Body: "Hello"})
 	e.wantNamed(err, "can't write to its data folder")
 }
 

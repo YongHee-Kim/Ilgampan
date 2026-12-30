@@ -126,7 +126,11 @@ export async function createIssue(
   return request("POST", "/api/issues", form, signal);
 }
 
-export const getIssue = (id: number, signal?: AbortSignal) =>
+/** By the number that people see. All other requests take the issue's internal id. */
+export const getIssue = (projectSlug: string, number: number, signal?: AbortSignal) =>
+  request<IssueDetail>("GET", `/api/issues/${projectSlug}/${number}`, undefined, signal);
+
+export const getIssueById = (id: number, signal?: AbortSignal) =>
   request<IssueDetail>("GET", `/api/issues/${id}`, undefined, signal);
 
 export const updateIssue = (id: number, patch: IssuePatch) =>
@@ -143,9 +147,10 @@ export const editComment = (id: number, input: CommentEdit) =>
 
 /** Issues that don't exist are left out. */
 export async function getRefs(query: RefQuery, signal?: AbortSignal): Promise<IssueRef[]> {
-  if ("ids" in query) {
-    if (!query.ids.length) return []; // The board refuses an empty list.
-    return request("GET", `/api/refs?ids=${query.ids.join(",")}`, undefined, signal);
+  if ("numbers" in query) {
+    if (!query.numbers.length) return []; // The board refuses an empty list.
+    const path = `/api/refs?project_id=${query.project_id}&numbers=${query.numbers.join(",")}`;
+    return request("GET", path, undefined, signal);
   }
   const search = new URLSearchParams({ q: query.q });
   if (query.project_id !== undefined) search.set("project_id", String(query.project_id));

@@ -56,7 +56,7 @@ type IssueDetail struct {
 	// These are only for the page, so they are nil unless all comments were
 	// asked for.
 	Events      []db.IssueEvent // Oldest first
-	MentionedIn []IssueRef      // Other issues that mention this one, by number
+	MentionedIn []IssueRef      // Other issues of the project that mention this one, by number
 }
 
 // Projects returns all projects by name, with their issue counts.
@@ -107,7 +107,7 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 	return issues, err
 }
 
-// Issue returns one issue with the chosen comments.
+// Issue returns one issue, by its internal id, with the chosen comments.
 func (b *Board) Issue(ctx context.Context, id int64, comments CommentRange) (IssueDetail, error) {
 	if comments.Latest < 0 {
 		return IssueDetail{}, invalid("The number of comments can't be negative.")
@@ -115,6 +115,28 @@ func (b *Board) Issue(ctx context.Context, id int64, comments CommentRange) (Iss
 	var d IssueDetail
 	err := b.db.View(ctx, func(r *db.Reader) (err error) {
 		d, err = b.readIssue(ctx, r, id, comments)
+		return err
+	})
+	return d, err
+}
+
+// IssueByNumber is Issue for the number that people and agents use. If the
+// project doesn't exist, the error lists the valid slugs.
+func (b *Board) IssueByNumber(ctx context.Context, projectSlug string, number int64, comments CommentRange) (IssueDetail, error) {
+	if comments.Latest < 0 {
+		return IssueDetail{}, invalid("The number of comments can't be negative.")
+	}
+	var d IssueDetail
+	err := b.db.View(ctx, func(r *db.Reader) error {
+		p, err := projectBySlug(ctx, r, projectSlug)
+		if err != nil {
+			return err
+		}
+		issue, err := getIssueByNumber(ctx, r, p.ID, p.Slug, number)
+		if err != nil {
+			return err
+		}
+		d, err = b.readIssue(ctx, r, issue.ID, comments)
 		return err
 	})
 	return d, err
@@ -142,7 +164,7 @@ func (b *Board) readIssue(ctx context.Context, r *db.Reader, id int64, cr Commen
 		if d.Events, err = r.ListIssueEvents(ctx, id); err != nil {
 			return IssueDetail{}, err
 		}
-		if d.MentionedIn, err = mentionedIn(ctx, r, id); err != nil {
+		if d.MentionedIn, err = mentionedIn(ctx, r, d.Issue); err != nil {
 			return IssueDetail{}, err
 		}
 	}
@@ -187,6 +209,11 @@ func getProject(ctx context.Context, r *db.Reader, id int64) (db.Project, error)
 func getIssue(ctx context.Context, r *db.Reader, id int64) (db.Issue, error) {
 	i, err := r.GetIssue(ctx, id)
 	return i, orNotFound(err, "There is no issue #%d.", id)
+}
+
+func getIssueByNumber(ctx context.Context, r *db.Reader, projectID int64, slug string, number int64) (db.Issue, error) {
+	i, err := r.GetIssueByNumber(ctx, projectID, number)
+	return i, orNotFound(err, `There is no issue #%d in project "%s".`, number, slug)
 }
 
 // projectBySlug finds a project for an agent. The error lists the valid slugs,

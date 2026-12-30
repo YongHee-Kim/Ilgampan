@@ -21,7 +21,7 @@ func TestDeleteIssue(t *testing.T) {
 	must[Attachment](t)(e.Upload(ctx, keep, Upload{Filename: "keep.png"}, strings.NewReader("x")))
 	must[Attachment](t)(e.Upload(ctx, id, Upload{Filename: "body.png"}, strings.NewReader("x")))
 	must[db.Comment](t)(e.AddNote(ctx, id, NewNote{Body: "x", AttachmentIDs: []int64{e.draft(id, "note.wav").ID}}))
-	must[Posted](t)(e.AgentPostReview(ctx, id, AgentReview{Attachments: []LocalFile{{Path: e.file("a.wav", 5)}}, Checklist: []Criterion{{Text: "One"}}}))
+	must[Posted](t)(e.postReview(ctx, id, AgentReview{Attachments: []LocalFile{{Path: e.file("a.wav", 5)}}, Checklist: []Criterion{{Text: "One"}}}))
 	e.verdict(id, db.VerdictRed)
 	draft := e.draft(id, "draft.png")
 	e.wantTree("1", "1/1.png", "2", "2/2.png", "2/3.wav", "2/4.wav", "2/5.png")

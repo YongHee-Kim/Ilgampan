@@ -2,7 +2,7 @@
 //
 // Every change is saved at once. Tabs that show the same draft follow each other through the "storage" event. If two
 // tabs did change it at the same time, their changes are merged, so that no text disappears.
-import { getIssue, mediaUrl } from "./api";
+import { getIssueById, mediaUrl } from "./api";
 import type { Attachment, Mark, Verdict } from "./types";
 
 export interface Answer {
@@ -168,7 +168,7 @@ export class Draft {
     const posted = new Set<number>();
     if (afterRefusal) {
       try {
-        for (const a of (await getIssue(this.issueId)).attachments) posted.add(a.id);
+        for (const a of (await getIssueById(this.issueId)).attachments) posted.add(a.id);
       } catch {
         // Then only missing files are found.
       }

@@ -19,13 +19,16 @@ var migration1 string
 //go:embed migrations/0002_labels_assignee_history.sql
 var migration2 string
 
+//go:embed migrations/0003_per_project_issue_numbers.sql
+var migration3 string
+
 // migrations are applied in order. Migration n is migrations[n-1] and leaves
 // PRAGMA user_version at n. Never change one that has been released.
 //
 // Foreign keys are on while they run, so dropping a table also deletes the rows
 // that refer to it with ON DELETE CASCADE. Add columns instead of rebuilding a
 // table.
-var migrations = []string{migration1, migration2}
+var migrations = []string{migration1, migration2, migration3}
 
 // migrate applies the steps that the database at path doesn't have yet. They
 // share one transaction, so after a failure the database is exactly as before,

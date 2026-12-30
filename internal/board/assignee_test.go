@@ -60,7 +60,7 @@ func TestHandOver(t *testing.T) {
 		"user":   func(e *env, id int64) { e.assign(id, db.AssigneeHuman) },
 		"nobody": func(e *env, id int64) { e.assign(id, db.AssigneeNobody) },
 		"agent assigns the user": func(e *env, id int64) {
-			must[Posted](e.t)(e.AgentReply(e.t.Context(), id, AgentReply{Body: "Yours", Assignee: new(db.AssigneeHuman)}))
+			must[Posted](e.t)(e.postReply(e.t.Context(), id, AgentReply{Body: "Yours", Assignee: new(db.AssigneeHuman)}))
 		},
 	}
 	for name, answer := range answers {
@@ -114,7 +114,7 @@ func TestAgentsAssign(t *testing.T) {
 	reply := func(r AgentReply) Posted {
 		t.Helper()
 		r.Body, r.AgentName = "x", "claude"
-		return must[Posted](t)(e.AgentReply(ctx, id, r))
+		return must[Posted](t)(e.postReply(ctx, id, r))
 	}
 	reply(AgentReply{Assignee: new(db.AssigneeNobody)})
 	e.events()
@@ -135,7 +135,7 @@ func TestAgentsAssign(t *testing.T) {
 	}
 
 	const text = "assignee must be human, agent or empty"
-	_, err := e.AgentReply(ctx, id, AgentReply{Body: "x", Assignee: new(db.Assignee("claude"))})
+	_, err := e.postReply(ctx, id, AgentReply{Body: "x", Assignee: new(db.Assignee("claude"))})
 	wantErr(t, err, KindInvalid, text)
 	_, err = e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Assignee: new(db.Assignee("me"))}))
 	wantErr(t, err, KindInvalid, text)

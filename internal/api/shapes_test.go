@@ -122,7 +122,7 @@ func (ts tsTypes) object(t *testing.T, where string, fields map[string]string, v
 
 func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	ts := readTypes(t)
-	if len(ts.interfaces["IssueDetail"]) != 21 || len(ts.unions["Status"]) != 4 {
+	if len(ts.interfaces["IssueDetail"]) != 22 || len(ts.unions["Status"]) != 4 {
 		t.Fatalf("types.ts was not understood: %v", ts)
 	}
 	e := newEnv(t, testLimit)
@@ -139,7 +139,7 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	// Nothing exists yet, so these show that empty lists aren't null.
 	for path, tsType := range map[string]string{
 		"/api/projects": "Project[]", "/api/issues": "IssueSummary[]", "/api/players": "WebPlayer[]",
-		"/api/refs?ids=1": "IssueRef[]", "/api/refs?q=": "IssueRef[]",
+		"/api/refs?q=": "IssueRef[]",
 	} {
 		r := e.get(path)
 		if strings.TrimSpace(string(r.body)) != "[]" {
@@ -150,13 +150,16 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 
 	check("new project", "Project", e.json("POST", "/api/projects", `{"slug":"audio","name":"오디오"}`))
 	check("changed project", "Project", e.json("PATCH", "/api/projects/1", `{"repo_tag":"engine"}`))
+	if r := e.get("/api/refs?project_id=1&numbers=1"); r.status != 200 || strings.TrimSpace(string(r.body)) != "[]" {
+		t.Errorf("no refs: %d %s", r.status, r.body)
+	}
 	check("labels", "Label[]", e.get("/api/projects/1/labels"))
 	check("new label", "Label", e.json("POST", "/api/projects/1/labels", `{"name":"dsp","colour":"#123456"}`))
 	check("changed label", "Label", e.json("PATCH", "/api/labels/11", `{"description":"신호 처리"}`))
 	check("new issue", "IssueDetail", e.json("POST", "/api/issues", `{"project_id":1,"title":"울림"}`))
 	check("new issue with a file", "IssueDetail", e.newIssueForm(
 		field("issue", `{"project_id":1,"title":"화면","body":"#1 ![](upload:1)","labels":["bug"]}`), file("화면.png", "x")))
-	check("refs by id", "IssueRef[]", e.get("/api/refs?ids=1,2"))
+	check("refs by number", "IssueRef[]", e.get("/api/refs?project_id=1&numbers=1,2"))
 	check("refs by text", "IssueRef[]", e.get("/api/refs?q=1"))
 	check("new comment", "Comment", e.json("POST", "/api/issues/1/comments", `{"body":"확인"}`))
 	check("edited comment", "Comment", e.json("PATCH", "/api/comments/1", `{"body":"다시 확인"}`))
@@ -181,6 +184,7 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	check("verdict", "IssueDetail", e.json("POST", "/api/issues/1/verdict", string(verdict)))
 	check("patch", "IssueDetail", e.json("PATCH", "/api/issues/1", `{"labels":["dsp"]}`))
 	check("full issue", "IssueDetail", e.get("/api/issues/1"))
+	check("issue by number", "IssueDetail", e.get("/api/issues/audio/1"))
 	var full issueDetail
 	e.get("/api/issues/1").into(200, &full)
 	if len(full.Events) == 0 || len(full.MentionedIn) != 1 || len(full.Labels) != 1 || full.Comments[0].EditedAt == "" || full.Comments[1].EditedAt != "" {

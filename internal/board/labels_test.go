@@ -242,7 +242,7 @@ func TestUnknownLabels(t *testing.T) {
 			_, createErr := e.CreateIssue(ctx, NewIssue{ProjectID: p.ID, Title: "x", Labels: names[1:]})
 			_, agentErr := e.AgentCreateIssue(ctx, AgentIssue{Project: "audio", Title: "x", Labels: names[1:]})
 			_, updateErr := e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Title: new("Lost"), Labels: new(names[1:])}))
-			_, replyErr := e.AgentReply(ctx, id, AgentReply{Body: "x", Labels: new(names[1:])})
+			_, replyErr := e.postReply(ctx, id, AgentReply{Body: "x", Labels: new(names[1:])})
 			for _, err := range []error{createErr, agentErr, updateErr, replyErr} {
 				wantErr(t, err, KindInvalid, want)
 				wantErr(t, err, KindInvalid, text)

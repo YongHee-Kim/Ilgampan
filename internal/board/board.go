@@ -165,17 +165,23 @@ func (b *Board) projectChanged(id int64) {
 }
 
 func (b *Board) issueChanged(i db.IssueSummary) {
-	b.events.Publish(events.Event{Name: events.IssueChanged, ProjectID: i.ProjectID, IssueID: i.ID})
+	b.events.Publish(issueEvent(events.IssueChanged, i))
 }
 
 func (b *Board) issueDeleted(i db.IssueSummary) {
-	b.events.Publish(events.Event{Name: events.IssueDeleted, ProjectID: i.ProjectID, IssueID: i.ID})
+	b.events.Publish(issueEvent(events.IssueDeleted, i))
 }
 
 func (b *Board) commentCreated(i db.IssueSummary, kind db.CommentKind) {
-	b.events.Publish(events.Event{Name: events.CommentCreated, ProjectID: i.ProjectID, IssueID: i.ID, Kind: string(kind)})
+	e := issueEvent(events.CommentCreated, i)
+	e.Kind = string(kind)
+	b.events.Publish(e)
 }
 
 func (b *Board) attachmentCreated(i db.IssueSummary) {
-	b.events.Publish(events.Event{Name: events.AttachmentCreated, ProjectID: i.ProjectID, IssueID: i.ID})
+	b.events.Publish(issueEvent(events.AttachmentCreated, i))
+}
+
+func issueEvent(name string, i db.IssueSummary) events.Event {
+	return events.Event{Name: name, ProjectID: i.ProjectID, ProjectSlug: i.ProjectSlug, IssueID: i.ID, IssueNumber: i.Number}
 }

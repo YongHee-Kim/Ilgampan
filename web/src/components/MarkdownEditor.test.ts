@@ -903,3 +903,18 @@ describe("Draft preservation across remounts and background uploads", () => {
     expect(raw).not.toContain("uploading-");
   });
 });
+
+it("links #42 in the preview to its project, and leaves it as text without one", async () => {
+  vi.stubGlobal("fetch", async () => Response.json([]));
+  try {
+    const draft = temporaryDraft("See #42");
+    const view = render(MarkdownEditor, { draft, label: "Body", projectId: 7, projectSlug: "piano" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(screen.getByRole("link", { name: "#42" }).getAttribute("href")).toBe("#/issues/piano/42");
+    await view.rerender({ projectId: undefined, projectSlug: undefined });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Preview" }).textContent).toContain("See #42");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

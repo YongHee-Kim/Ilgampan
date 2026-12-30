@@ -58,6 +58,7 @@
   import type { Edit } from "./MarkdownEditorEdits";
 
   interface Props {
+    /** Only its issues are suggested, because `#42` always means one of the same project. Nothing is without it. */
     projectId?: number;
     onSelect: (change: Edit) => void;
     debounceMs?: number;
@@ -96,7 +97,7 @@
   }
 
   export function handleCursor(cursor: EditorCursor) {
-    if (cursor.composing) {
+    if (cursor.composing || projectId === undefined) {
       dismiss();
       return;
     }
@@ -167,7 +168,7 @@
   function choose(item: IssueRef) {
     if (!currentTrigger) return;
     const { from, to, text } = currentTrigger;
-    const insert = `#${item.id}`;
+    const insert = `#${item.number}`;
     const nextPos = from + insert.length;
     const nextText = text.slice(0, from) + insert + text.slice(to);
     dismissed = { text: nextText, start: nextPos };
@@ -198,7 +199,7 @@
           onmouseenter={() => (activeIndex = i)}
           onclick={() => choose(item)}
         >
-          <span class="shrink-0 font-mono text-xs text-muted">#{item.id}</span>
+          <span class="shrink-0 font-mono text-xs text-muted">#{item.number}</span>
           <span class="shrink-0"><IssueListBadge status={item.status} /></span>
           <span class="min-w-0 flex-1 truncate font-medium text-ink">{item.title}</span>
           <span class="shrink-0 font-mono text-xs text-muted">{item.project_slug}</span>

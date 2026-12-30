@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoardEvent, Health, Status } from "../src/lib/types.ts";
 import { landscape, seededStore, strikes } from "./seed.ts";
-import { HttpError, MAX_UPLOAD_BYTES, type MockStore, type NewFile } from "./store.ts";
+import { HttpError, MAX_UPLOAD_BYTES, positive, type MockStore, type NewFile } from "./store.ts";
 
 const HEARTBEAT_MS = 25_000;
 const MULTIPART_ALLOWANCE = 1024 * 1024;
@@ -27,6 +27,10 @@ export function createMockHandler(): MockHandler {
     const path = url.pathname;
     const route = `${req.method} ${path.replace(/\/\d+(?=\/|$)/, "/:id")}`;
     const id = Number(/\/(\d+)(?=\/|$)/.exec(path)?.[1]);
+
+    // By project slug and number. A slug can look like an id, so this comes before the routes with one.
+    const named = req.method === "GET" && /^\/api\/issues\/([^/]+)\/([^/]+)$/.exec(path);
+    if (named) return json(res, 200, store.getIssueByNumber(named[1], positive(named[2], "The issue number")));
 
     switch (route) {
       case "GET /api/health":

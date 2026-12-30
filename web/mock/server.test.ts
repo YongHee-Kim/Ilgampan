@@ -114,10 +114,39 @@ it("serves projects, labels and references", async () => {
   expect([gone.status, await gone.text()]).toEqual([204, ""]);
   expect((await send("DELETE", `/api/labels/${label.id}`)).status).toBe(404);
 
-  const refs = (await (await send("GET", "/api/refs?ids=2,1")).json()) as IssueRef[];
-  expect(refs.map((r) => r.id)).toEqual([2, 1]);
-  expect(((await (await send("GET", "/api/refs?q=echo&project_id=1")).json()) as IssueRef[])[0].title).toMatch(/echo/);
-  expect((await send("GET", "/api/refs")).status).toBe(400);
+  const refs = async (query: string) => (await (await send("GET", `/api/refs?${query}`)).json()) as IssueRef[];
+  expect((await refs("project_id=1&numbers=2,1")).map((r) => [r.project_id, r.number])).toEqual([[1, 2], [1, 1]]);
+  expect((await refs("q=echo&project_id=1"))[0].title).toMatch(/echo/);
+  expect(await refs("q=echo&project_id=2")).toEqual([]);
+  for (const bad of ["", "?ids=1", "?numbers=1", "?project_id=1&numbers=x"]) {
+    expect((await send("GET", `/api/refs${bad}`)).status, bad).toBe(400);
+  }
+  expect((await send("GET", "/api/refs?project_id=99&numbers=1")).status).toBe(404);
+});
+
+it("finds an issue by project and number, or by id", async () => {
+  const get = async (path: string) => (await (await send("GET", `/api/issues/${path}`)).json()) as IssueDetail;
+  const [piano, shader] = [await get("piano-synth/1"), await get("shader-lab/1")];
+  expect([piano, shader]).toMatchObject([
+    { number: 1, project_slug: "piano-synth" },
+    { number: 1, project_slug: "shader-lab" },
+  ]);
+  expect(piano.id).not.toBe(shader.id);
+  expect(await get(String(shader.id))).toEqual(shader);
+
+  // A slug that looks like an id.
+  const project = await (await send("POST", "/api/projects", { slug: "1", name: "One" })).json();
+  const made = (await (await send("POST", "/api/issues", { project_id: project.id, title: "In 1" })).json()) as IssueDetail;
+  expect(await get("1/1")).toEqual(made);
+
+  const refused = async (path: string) => {
+    const res = await send("GET", `/api/issues/${path}`);
+    return [res.status, (await res.json()).error];
+  };
+  expect(await refused("piano-synth/99")).toEqual([404, 'There is no issue #99 in project "piano-synth".']);
+  expect(await refused("nope/1")).toEqual([404, "There is no such project. Use one of: 1, piano-synth, shader-lab."]);
+  expect(await refused("piano-synth/x")).toEqual([400, "The issue number must be a positive whole number."]);
+  expect(await refused("piano-synth/0")).toEqual([400, "The issue number must be a positive whole number."]);
 });
 
 it("edits a comment, and deletes an issue with an event", async () => {
@@ -133,7 +162,7 @@ it("edits a comment, and deletes an issue with an event", async () => {
   expect((await send("DELETE", `/api/issues/${issue.id}`)).status).toBe(204);
   let text = "";
   while (!text.includes("issue.deleted")) text += (await reader.read()).value;
-  expect(text).toContain(`event: issue.deleted\ndata: {"project_id":1,"issue_id":${issue.id}}\n\n`);
+  expect(text).toContain(`event: issue.deleted\ndata: {"project_id":1,"project_slug":"piano-synth","issue_id":${issue.id},"issue_number":${issue.number}}\n\n`);
   await reader.cancel();
   expect((await send("GET", `/api/issues/${issue.id}`)).status).toBe(404);
 });

@@ -34,7 +34,7 @@ func TestNewIssueWithFiles(t *testing.T) {
 	}
 
 	e.newIssueForm(field("issue", `{"project_id":1,"title":"No files"}`)).into(201, &d)
-	if d.ID != 2 || len(d.Attachments) != 0 {
+	if d.ID != 2 || d.Number != 2 || len(d.Attachments) != 0 {
 		t.Errorf("got %+v", d)
 	}
 }
@@ -154,6 +154,13 @@ func TestDeleteIssue(t *testing.T) {
 	e.get("/api/issues/1").refused(404, "no issue #1")
 	e.get("/api/media/1").refused(404, "no attachment 1")
 	e.send("DELETE", "/api/issues/1", nil).refused(404, "no issue #1")
+	e.get("/api/issues/audio/1").refused(404, `no issue #1 in project "audio"`)
+
+	var d issueDetail
+	e.json("POST", "/api/issues", `{"project_id":1,"title":"next"}`).into(201, &d)
+	if d.Number != 2 {
+		t.Errorf("the number of a deleted issue was used again: got #%d", d.Number)
+	}
 }
 
 func TestEditComment(t *testing.T) {

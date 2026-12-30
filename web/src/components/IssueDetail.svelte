@@ -139,7 +139,7 @@
 <div bind:this={page}>
   <IssueDetailField name="title" value={issue.title} required save={(title) => change({ title: title.trim() })}>
     <h1 class="text-lg font-semibold break-words">
-      {issue.title} <span class="font-normal text-muted">#{issue.id}</span>
+      {issue.title} <span class="font-normal text-muted">#{issue.number}</span>
     </h1>
   </IssueDetailField>
 
@@ -184,10 +184,21 @@
             button={false}
             issueId={issue.id}
             projectId={issue.project_id}
+            projectSlug={issue.project_slug}
             attachments={issue.attachments}
             save={(body, files) => change({ body, attachment_ids: files })}
           >
-            {#if issue.body}{#key refusedTasks}<MarkdownView text={issue.body} attachments={issue.attachments} onToggleTask={toggleDescriptionTask} taskDisabled={toggling} />{/key}
+            {#if issue.body}
+              {#key refusedTasks}
+                <MarkdownView
+                  text={issue.body}
+                  attachments={issue.attachments}
+                  projectId={issue.project_id}
+                  projectSlug={issue.project_slug}
+                  onToggleTask={toggleDescriptionTask}
+                  taskDisabled={toggling}
+                />
+              {/key}
             {:else}<p class="text-muted">No description.</p>{/if}
           </IssueDetailField>
           {#if taskError}<p class="text-fail" role="alert">{taskError}</p>{/if}
@@ -227,6 +238,7 @@
         bind:this={composer}
         issueId={issue.id}
         projectId={issue.project_id}
+        projectSlug={issue.project_slug}
         inReview={issue.status === "review"}
         attachments={issue.attachments}
         onPosted={() => onChanged()}

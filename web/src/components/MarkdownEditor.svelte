@@ -25,8 +25,9 @@
     attachments?: readonly Attachment[];
     /** Where files go. Without it, the editor takes no files. */
     uploads?: UploadTarget;
-    /** Project context for `#` issue reference suggestions. */
+    /** The project that `#42` in the text belongs to, for suggestions and the preview. */
     projectId?: number;
+    projectSlug?: string;
     /** Exact `upload:N` -> object URL map for previewing staged images before upload. */
     localImages?: ReadonlyMap<string, string>;
     /** Ctrl+Enter. The parent checks whether it can post. */
@@ -65,6 +66,7 @@
     attachments = [],
     uploads,
     projectId,
+    projectSlug,
     localImages,
     onSubmit,
     onKey,
@@ -307,6 +309,8 @@
               text={draft.textWith((upload) => `Uploading ${plain(upload.file.name)}…`)}
               attachments={[...attachments, ...draft.files]}
               {localImages}
+              {projectId}
+              {projectSlug}
             />
           {:else}
             <p class="text-muted">Nothing to preview.</p>

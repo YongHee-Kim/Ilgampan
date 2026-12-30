@@ -84,12 +84,12 @@ func TestEventsAreDelivered(t *testing.T) {
 		t.Errorf("status %d, headers %v", s.StatusCode, s.Header)
 	}
 	hub.Publish(events.Event{Name: events.ProjectChanged, ProjectID: 1})
-	hub.Publish(events.Event{Name: events.IssueDeleted, ProjectID: 1, IssueID: 42})
-	hub.Publish(events.Event{Name: events.CommentCreated, ProjectID: 1, IssueID: 42, Kind: "review_request"})
+	hub.Publish(events.Event{Name: events.IssueDeleted, ProjectID: 1, ProjectSlug: "audio", IssueID: 42, IssueNumber: 7})
+	hub.Publish(events.Event{Name: events.CommentCreated, ProjectID: 1, ProjectSlug: "audio", IssueID: 42, IssueNumber: 7, Kind: "review_request"})
 	for _, want := range []string{
 		"event: project.changed\ndata: {\"project_id\":1}",
-		"event: issue.deleted\ndata: {\"project_id\":1,\"issue_id\":42}",
-		"event: comment.created\ndata: {\"project_id\":1,\"issue_id\":42,\"kind\":\"review_request\"}",
+		"event: issue.deleted\ndata: {\"project_id\":1,\"project_slug\":\"audio\",\"issue_id\":42,\"issue_number\":7}",
+		"event: comment.created\ndata: {\"project_id\":1,\"project_slug\":\"audio\",\"issue_id\":42,\"issue_number\":7,\"kind\":\"review_request\"}",
 	} {
 		if got := s.next(); got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -99,18 +99,22 @@ func TestEventsAreDelivered(t *testing.T) {
 
 func TestChangesSendTheirEvents(t *testing.T) {
 	e := newEnv(t, testLimit)
-	e.issue()
-	e.json("POST", "/api/issues/1/comments", `{"body":"x"}`)
+	e.project("core")
+	e.json("POST", "/api/issues", `{"project_id":1,"title":"x"}`)
+	e.project("audio")
+	e.json("POST", "/api/issues", `{"project_id":2,"title":"x"}`) // Its id is 2 and its number 1.
+	e.json("POST", "/api/issues/2/comments", `{"body":"x"}`)
 	s := connect(t, e.srv)
-	const project, issue = "project.changed\ndata: {\"project_id\":1}", "data: {\"project_id\":1,\"issue_id\":1}"
+	const project = "project.changed\ndata: {\"project_id\":2}"
+	const issue = "data: {\"project_id\":2,\"project_slug\":\"audio\",\"issue_id\":2,\"issue_number\":1}"
 	for _, tc := range []struct{ method, path, body, want string }{
-		{"PATCH", "/api/projects/1", `{"name":"새 이름"}`, project},
-		{"POST", "/api/projects/1/labels", `{"name":"dsp","colour":"#123456"}`, project},
-		{"PATCH", "/api/labels/11", `{"colour":"#654321"}`, project},
-		{"DELETE", "/api/labels/11", "", project},
+		{"PATCH", "/api/projects/2", `{"name":"새 이름"}`, project},
+		{"POST", "/api/projects/2/labels", `{"name":"dsp","colour":"#123456"}`, project},
+		{"PATCH", "/api/labels/21", `{"colour":"#654321"}`, project},
+		{"DELETE", "/api/labels/21", "", project},
 		{"PATCH", "/api/comments/1", `{"body":"y"}`, "issue.changed\n" + issue},
-		{"PATCH", "/api/issues/1", `{"assignee":"human"}`, "issue.changed\n" + issue},
-		{"DELETE", "/api/issues/1", "", "issue.deleted\n" + issue},
+		{"PATCH", "/api/issues/2", `{"assignee":"human"}`, "issue.changed\n" + issue},
+		{"DELETE", "/api/issues/2", "", "issue.deleted\n" + issue},
 	} {
 		if r := e.json(tc.method, tc.path, tc.body); r.status >= 300 {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, r.status, r.body)

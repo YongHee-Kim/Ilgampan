@@ -13,9 +13,9 @@ func TestEventJSONMatchesContract(t *testing.T) {
 		want  string
 	}{
 		{Event{Name: ProjectChanged, ProjectID: 1}, `{"project_id":1}`},
-		{Event{Name: IssueChanged, ProjectID: 1, IssueID: 42}, `{"project_id":1,"issue_id":42}`},
-		{Event{Name: IssueDeleted, ProjectID: 1, IssueID: 42}, `{"project_id":1,"issue_id":42}`},
-		{Event{Name: CommentCreated, ProjectID: 1, IssueID: 42, Kind: "note"}, `{"project_id":1,"issue_id":42,"kind":"note"}`},
+		{Event{Name: IssueChanged, ProjectID: 1, ProjectSlug: "audio", IssueID: 42, IssueNumber: 7}, `{"project_id":1,"project_slug":"audio","issue_id":42,"issue_number":7}`},
+		{Event{Name: IssueDeleted, ProjectID: 1, ProjectSlug: "audio", IssueID: 42, IssueNumber: 7}, `{"project_id":1,"project_slug":"audio","issue_id":42,"issue_number":7}`},
+		{Event{Name: CommentCreated, ProjectID: 1, ProjectSlug: "audio", IssueID: 42, IssueNumber: 7, Kind: "note"}, `{"project_id":1,"project_slug":"audio","issue_id":42,"issue_number":7,"kind":"note"}`},
 	} {
 		got, err := json.Marshal(tc.event)
 		if err != nil || string(got) != tc.want {

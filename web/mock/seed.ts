@@ -21,7 +21,10 @@ export const landscape = (set = "evening light"): NewFile[] => [
   { filename: "landscape_after.png", data: pngs.after, set, version: "after" },
 ];
 
-/** Two projects and nine issues that cover every status, assignee and kind of event. Built with the normal rules. */
+/**
+ * Two projects and nine issues that cover every status, assignee and kind of event. Built with the normal rules.
+ * Both projects have a #1, so a page that mixes up numbers and ids shows it.
+ */
 export function seededStore(): MockStore {
   const store = new MockStore();
   const at = (hoursAgo: number) => {
@@ -68,11 +71,11 @@ export function seededStore(): MockStore {
 
   // Closed by an approval that the agent hasn't read yet.
   at(120);
-  const fog = store.createIssue({ project_id: shaders, title: "Fog hides the horizon", labels: ["fog"], repo_ref: "fix/fog" }).id;
+  const fog = store.createIssue({ project_id: shaders, title: "Fog hides the horizon", labels: ["fog"], repo_ref: "fix/fog" });
   at(100);
-  const f = store.postReview(fog, "Fog now thins out with height.", landscape("horizon"), [], "claude");
+  const f = store.postReview(fog.id, "Fog now thins out with height.", landscape("horizon"), [], "claude");
   at(90);
-  store.postVerdict(fog, { review_id: f.id, verdict: "green", body: "Much better. The hills read clearly now." });
+  store.postVerdict(fog.id, { review_id: f.id, verdict: "green", body: "Much better. The hills read clearly now." });
 
   // In progress after an approval with follow-ups.
   at(80);
@@ -98,7 +101,7 @@ export function seededStore(): MockStore {
   at(49);
   const note = store.addComment(banding, { body: "It's worst near the horizon." });
   at(48.5);
-  store.editComment(note.id, { body: `It's worst near the horizon, where #${fog} changed the fog.` });
+  store.editComment(note.id, { body: `It's worst near the horizon, where #${fog.number} changed the fog.` });
   at(20);
   store.agentReply(banding, "Starting on this now. I'll try dithering first.", "in_progress", "codex");
 
@@ -111,7 +114,7 @@ export function seededStore(): MockStore {
         "Water reflections flicker when the camera turns quickly near the shoreline and the sun is low, but only at half resolution with temporal smoothing turned on",
       labels: ["water", "reflections", "temporal", "low-priority"],
       repo_ref: "feature/water-reflections-with-a-long-branch-name",
-      body: `Found while testing the fog change in #${fog}.`,
+      body: `Found while testing the fog change in #${fog.number}.`,
     },
     "agent",
     "claude",

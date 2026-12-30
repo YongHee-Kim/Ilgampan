@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	maxRefIDs    = 100 // In one request
+	maxRefIDs    = 100 // Numbers in one request
 	maxFoundRefs = 8
 	maxExcerpt   = 160 // Characters
 )
@@ -24,23 +24,29 @@ type IssueRef struct {
 	Excerpt string // The start of the description as plain text
 }
 
-// Refs returns the issues with the given ids, in that order and each only once.
-// It leaves out those that don't exist.
-func (b *Board) Refs(ctx context.Context, ids []int64) ([]IssueRef, error) {
-	if len(ids) > maxRefIDs {
-		return nil, invalid("There are %d ids. The limit is %d.", len(ids), maxRefIDs)
+// Refs returns the issues of a project with the given numbers, in that order and
+// each only once. It leaves out those that don't exist.
+func (b *Board) Refs(ctx context.Context, projectID int64, numbers []int64) ([]IssueRef, error) {
+	if len(numbers) > maxRefIDs {
+		return nil, invalid("There are %d issue numbers. The limit is %d.", len(numbers), maxRefIDs)
 	}
 	var refs []IssueRef
-	err := b.db.View(ctx, func(r *db.Reader) (err error) {
-		refs, err = readRefs(ctx, r, ids)
+	err := b.db.View(ctx, func(r *db.Reader) error {
+		if _, err := getProject(ctx, r, projectID); err != nil {
+			return err
+		}
+		var err error
+		refs, err = readRefs(numbers, func(number int64) (db.Issue, error) {
+			return r.GetIssueByNumber(ctx, projectID, number)
+		})
 		return err
 	})
 	return refs, err
 }
 
 // FindRefs returns a few issues for what the user typed after a #: numbers that
-// start with q, then titles that contain it. Issues of the project, if one is
-// given, come first in both.
+// start with q, then titles that contain it. Unless projectID is 0, they are all
+// of that project.
 func (b *Board) FindRefs(ctx context.Context, q string, projectID int64) ([]IssueRef, error) {
 	c := checker{}
 	c.line(&q, "search text", maxQuery)
@@ -53,21 +59,26 @@ func (b *Board) FindRefs(ctx context.Context, q string, projectID int64) ([]Issu
 		if err != nil {
 			return err
 		}
-		refs, err = readRefs(ctx, r, ids)
+		refs, err = refsByID(ctx, r, ids)
 		return err
 	})
 	return refs, err
 }
 
-func readRefs(ctx context.Context, r *db.Reader, ids []int64) ([]IssueRef, error) {
+func refsByID(ctx context.Context, r *db.Reader, ids []int64) ([]IssueRef, error) {
+	return readRefs(ids, func(id int64) (db.Issue, error) { return r.GetIssue(ctx, id) })
+}
+
+// readRefs gets each issue once and leaves out those that don't exist.
+func readRefs(keys []int64, get func(int64) (db.Issue, error)) ([]IssueRef, error) {
 	refs := []IssueRef{}
 	done := map[int64]bool{}
-	for _, id := range ids {
-		if done[id] {
+	for _, key := range keys {
+		if done[key] {
 			continue
 		}
-		done[id] = true
-		i, err := r.GetIssue(ctx, id)
+		done[key] = true
+		i, err := get(key)
 		if errors.Is(err, db.ErrNotFound) {
 			continue
 		}
@@ -79,21 +90,22 @@ func readRefs(ctx context.Context, r *db.Reader, ids []int64) ([]IssueRef, error
 	return refs, nil
 }
 
-// mentionedIn returns the other issues that mention an issue in their
-// description or a comment, by number.
-func mentionedIn(ctx context.Context, r *db.Reader, id int64) ([]IssueRef, error) {
+// mentionedIn returns the other issues of the project that mention an issue in
+// their description or a comment, by number. In another project, the same number
+// means another issue.
+func mentionedIn(ctx context.Context, r *db.Reader, issue db.Issue) ([]IssueRef, error) {
 	// This also finds #421 and code. The parser decides, but reads only these.
-	texts, err := r.TextsWith(ctx, fmt.Sprintf("#%d", id), id)
+	texts, err := r.TextsWith(ctx, issue.ProjectID, fmt.Sprintf("#%d", issue.Number), issue.ID)
 	if err != nil {
 		return nil, err
 	}
 	var ids []int64
 	for _, t := range texts {
-		if !slices.Contains(ids, t.IssueID) && slices.Contains(mentions(t.Body), id) {
+		if !slices.Contains(ids, t.IssueID) && slices.Contains(mentions(t.Body), issue.Number) {
 			ids = append(ids, t.IssueID)
 		}
 	}
-	return readRefs(ctx, r, ids)
+	return refsByID(ctx, r, ids)
 }
 
 // excerpt returns the start of a text without its Markdown, on one line.

@@ -4,7 +4,7 @@ export type Route =
   | { name: "queue" }
   | { name: "issues"; filter: IssueListQuery }
   | { name: "new_issue"; projectId?: number }
-  | { name: "issue"; id: number; commentId?: number }
+  | { name: "issue"; projectSlug: string; number: number; commentId?: number }
   | { name: "project_settings"; projectId: number }
   | { name: "not_found" };
 
@@ -22,11 +22,11 @@ export function parseRoute(hash: string): Route {
     const projectId = idIn(query, "project_id");
     return projectId ? { name: "new_issue", projectId } : { name: "new_issue" };
   }
-  const issue = /^\/issues\/(\d+)$/.exec(path);
-  if (issue) {
-    const id = Number(issue[1]);
+  const issue = /^\/issues\/([a-z0-9-]{1,40})\/([1-9]\d*)$/.exec(path);
+  if (issue && Number.isSafeInteger(Number(issue[2]))) {
+    const [projectSlug, number] = [issue[1], Number(issue[2])];
     const commentId = idIn(query, "comment");
-    return commentId ? { name: "issue", id, commentId } : { name: "issue", id };
+    return commentId ? { name: "issue", projectSlug, number, commentId } : { name: "issue", projectSlug, number };
   }
   const settings = /^\/projects\/(\d+)\/settings$/.exec(path);
   return settings ? { name: "project_settings", projectId: Number(settings[1]) } : { name: "not_found" };
@@ -62,9 +62,9 @@ export function issuesHref(filter: IssueListQuery = {}): string {
   return query.size ? `#/issues?${query}` : "#/issues";
 }
 
-/** With a comment, links to that place on the issue's page. */
-export const issueHref = (id: number, commentId?: number) =>
-  commentId === undefined ? `#/issues/${id}` : `#/issues/${id}?comment=${commentId}`;
+/** `number` is the one in the project. With a comment, links to that place on the issue's page. */
+export const issueHref = (projectSlug: string, number: number, commentId?: number) =>
+  `#/issues/${projectSlug}/${number}${commentId === undefined ? "" : `?comment=${commentId}`}`;
 
 /** With a project, it is already chosen in the form. */
 export const newIssueHref = (projectId?: number) =>

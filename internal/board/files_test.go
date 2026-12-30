@@ -114,7 +114,7 @@ func TestSizeLimit(t *testing.T) {
 		return err
 	}
 	attach := func(size int) error {
-		_, err := e.AgentPostReview(ctx, id, AgentReview{Attachments: []LocalFile{{Path: e.file("a.bin", size)}}})
+		_, err := e.postReview(ctx, id, AgentReview{Attachments: []LocalFile{{Path: e.file("a.bin", size)}}})
 		return err
 	}
 	for _, size := range []int{0, testLimit} {
@@ -213,7 +213,7 @@ func TestReviewFailures(t *testing.T) {
 			s.paths = []string{s.file("good.wav", 100), s.file("bad.wav", 100), s.file("last.wav", 100)}
 			s.events()
 			c.plant(t, s)
-			_, err := s.AgentPostReview(s.ctx, id, AgentReview{Summary: "x", Attachments: []LocalFile{
+			_, err := s.postReview(s.ctx, id, AgentReview{Summary: "x", Attachments: []LocalFile{
 				{Path: s.paths[0]}, {Path: s.paths[1]}, {Path: s.paths[2]},
 			}})
 			wantErr(t, err, c.kind, c.text)

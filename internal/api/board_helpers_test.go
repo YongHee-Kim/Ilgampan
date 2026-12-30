@@ -145,7 +145,8 @@ func labelNames(labels []issueLabel) []string {
 	return each(labels, func(l issueLabel) string { return l.Name })
 }
 
-// issue creates a project and an issue. Both have id 1 in a new board.
+// issue creates the project "audio" and an issue. In a new board, both have id 1
+// and the issue has number 1.
 func (e *env) issue() issueDetail {
 	e.t.Helper()
 	e.project("audio")
@@ -154,11 +155,11 @@ func (e *env) issue() issueDetail {
 	return d
 }
 
-// review posts a review as an agent.
-func (e *env) review(issueID int64, r board.AgentReview) board.Posted {
+// review posts a review as an agent, on an issue of the project "audio".
+func (e *env) review(number int64, r board.AgentReview) board.Posted {
 	e.t.Helper()
 	r.Summary = "다시 들어 봐 주세요."
-	p, err := e.board.AgentPostReview(e.t.Context(), issueID, r)
+	p, err := e.board.AgentPostReview(e.t.Context(), "audio", number, r)
 	if err != nil {
 		e.t.Fatal(err)
 	}

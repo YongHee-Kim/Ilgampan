@@ -3,7 +3,7 @@ import { createRawSnippet } from "svelte";
 import { beforeEach, expect, it, vi } from "vitest";
 import { seededStore } from "../../mock/seed";
 import type { MockStore } from "../../mock/store";
-import { addComment, ApiError, deleteIssue, listLabels, updateIssue, uploadAttachment } from "../lib/api";
+import { addComment, ApiError, deleteIssue, getRefs, listLabels, updateIssue, uploadAttachment } from "../lib/api";
 import { drafts } from "../lib/drafts.svelte";
 import type { Attachment, IssueDetail as Issue, Label } from "../lib/types";
 import IssueDetail from "./IssueDetail.svelte";
@@ -325,7 +325,7 @@ it("deletes the issue only after a confirmation that says what is lost", async (
   render(IssueDetail, { issue, onChanged: vi.fn(), onDeleted });
   await fireEvent.click(button("Delete issue"));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("heading").textContent).toBe(`Delete #${id} ${issue.title}?`);
+  expect(within(dialog).getByRole("heading").textContent).toBe(`Delete #${issue.number} ${issue.title}?`);
   expect(dialog.textContent).toContain(`${issue.comment_count} comments and ${issue.attachment_count} files`);
   await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -341,6 +341,38 @@ it("deletes the issue only after a confirmation that says what is lost", async (
   await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
   expect(deleteIssue).toHaveBeenLastCalledWith(id);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("shows its number in the project, and links #1 everywhere to the same project", async () => {
+  store.updateIssue(id, { body: "Description #1" });
+  store.addComment(id, { body: "Note #1" });
+  store.postReview(id, "Summary #1", [], [{ text: "Check #1" }], "claude");
+  issue = fetched();
+  expect(issue.number).not.toBe(issue.id);
+  render(IssueDetail, { issue, onChanged: vi.fn() });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(`#${issue.number}`);
+
+  const composer = within(screen.getByRole("form", { name: "Add a comment" }));
+  await fireEvent.input(composer.getByLabelText("Comment"), { target: { value: "Preview #1" } });
+  await fireEvent.click(composer.getByRole("tab", { name: "Preview" }));
+  await fireEvent.click(button("Edit description"));
+  const edited = within(screen.getByRole("form", { name: "Edit description" }));
+  await fireEvent.click(edited.getByRole("tab", { name: "Preview" }));
+
+  const links = screen.getAllByRole("link", { name: "#1" });
+  const texts = links.map((link) => link.closest("p")!.textContent);
+  expect(texts.sort()).toEqual(["Check #1", "Description #1", "Note #1", "Preview #1", "Summary #1"]);
+  for (const link of links) expect(link.getAttribute("href")).toBe(`#/issues/${issue.project_slug}/1`);
+  await waitFor(() => expect(getRefs).toHaveBeenCalledWith({ project_id: issue.project_id, numbers: [1] }));
+});
+
+it("links #1 in a finished checklist and its notes", () => {
+  const review = store.postReview(id, "Ready", [], [{ text: "Check #1" }], "claude");
+  const items = [{ id: review.checklist[0].id, mark: "fail", note: "Like #1" }];
+  store.postVerdict(id, { review_id: review.id, verdict: "red", body: "No", items });
+  render(IssueDetail, { issue: fetched(), onChanged: vi.fn() });
+  const hrefs = screen.getAllByRole("link", { name: "#1" }).map((link) => link.getAttribute("href"));
+  expect(hrefs).toEqual([1, 2].map(() => `#/issues/${issue.project_slug}/1`));
 });
 
 it("shows what the page adds to the side column", () => {
