@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { issuesHref } from "../lib/router.svelte";
-  import type { IssueFilter } from "../lib/types";
+  import type { IssueListQuery } from "../lib/types";
   import { inputClass } from "./IssueListShared";
   import { isPageKey } from "./KeyboardHelpKeys";
 
   interface Props {
     /** The search is `q`. The rest is kept. */
-    filter: IssueFilter;
+    filter: IssueListQuery;
   }
   let { filter }: Props = $props();
 

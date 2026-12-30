@@ -21,7 +21,7 @@ export const landscape = (set = "evening light"): NewFile[] => [
   { filename: "landscape_after.png", data: pngs.after, set, version: "after" },
 ];
 
-/** Two projects and nine issues that cover every status. Built with the normal rules. */
+/** Two projects and nine issues that cover every status, assignee and kind of event. Built with the normal rules. */
 export function seededStore(): MockStore {
   const store = new MockStore();
   const at = (hoursAgo: number) => {
@@ -34,6 +34,27 @@ export function seededStore(): MockStore {
   at(400);
   const piano = store.createProject({ slug: "piano-synth", name: "Piano synth", repo_tag: "piano-synth" }).id;
   const shaders = store.createProject({ slug: "shader-lab", name: "Shader lab" }).id;
+  // Beside the ten that every project starts with.
+  const addLabels = (project: number, labels: [name: string, colour: string, description?: string][]) => {
+    for (const [name, colour, description] of labels) store.createLabel(project, { name, colour, description });
+  };
+  addLabels(piano, [
+    ["audio", "#1d76db", "Anything that can be heard"],
+    ["bass", "#5319e7"],
+    ["dsp", "#0e8a16", "Signal processing"],
+    ["pedal", "#c5def5"],
+    ["timing", "#fbca04", "Clocks, delays and drift"],
+  ]);
+  addLabels(shaders, [
+    ["colour", "#f9d0c4", "Colour spaces, banding and grading"],
+    ["fog", "#bfd4f2"],
+    ["lighting", "#fef2c0", "Sun, sky and lamps"],
+    ["low-priority", "#ededed"],
+    ["reflections", "#006b75"],
+    ["safety", "#b60205", "Text from others must never run"],
+    ["temporal", "#000000", "Differences between frames"],
+    ["water", "#0052cc"],
+  ]);
 
   // Closed, and the agent has read the approval.
   at(380);
@@ -74,23 +95,29 @@ export function seededStore(): MockStore {
     body: "Visible on the night sky. See the attached picture.",
   }).id;
   store.addAttachment(banding, { filename: "banding.png", data: pngs.before });
+  at(49);
+  const note = store.addComment(banding, { body: "It's worst near the horizon." });
+  at(48.5);
+  store.editComment(note.id, { body: `It's worst near the horizon, where #${fog} changed the fog.` });
   at(20);
   store.agentReply(banding, "Starting on this now. I'll try dithering first.", "in_progress", "codex");
 
-  // Open, created by an agent, with a long title.
+  // Open, created by an agent, with a long title. The user keeps it.
   at(40);
-  store.createIssue(
+  const water = store.createIssue(
     {
       project_id: shaders,
       title:
         "Water reflections flicker when the camera turns quickly near the shoreline and the sun is low, but only at half resolution with temporal smoothing turned on",
       labels: ["water", "reflections", "temporal", "low-priority"],
       repo_ref: "feature/water-reflections-with-a-long-branch-name",
-      body: "Found while testing the fog change.",
+      body: `Found while testing the fog change in #${fog}.`,
     },
     "agent",
     "claude",
-  );
+  ).id;
+  at(39);
+  store.updateIssue(water, { assignee: "human", labels: ["water", "reflections", "low-priority", "bug"] });
 
   // Open, with unsafe Markdown. None of it should run.
   at(30);
@@ -135,6 +162,7 @@ export function seededStore(): MockStore {
   store.createIssue({
     project_id: piano,
     title: "Low notes sound thin on small speakers",
+    assignee: "",
     labels: ["audio", "bass"],
     body: "Anything below C2 almost disappears on the laptop.",
   });
@@ -149,11 +177,13 @@ export function seededStore(): MockStore {
   at(48);
   const echo = store.createIssue({
     project_id: piano,
-    title: "Give the piano a natural echo",
+    title: "Give the piano an echo",
     labels: ["audio", "dsp"],
     repo_ref: "feat/echo",
     body: "C4 dies away too quickly compared with a real piano.",
   }).id;
+  at(47);
+  store.updateIssue(echo, { title: "Give the piano a natural echo" });
   at(26);
   const first = store.postReview(
     echo,

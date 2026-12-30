@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, expect, it } from "vitest";
-import type { IssueDetail, IssueSummary } from "../src/lib/types.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { IssueDetail, IssueRef, IssueSummary, Label } from "../src/lib/types.ts";
 import { createMockHandler } from "./server.ts";
 import { MAX_UPLOAD_BYTES } from "./store.ts";
 
@@ -97,6 +97,95 @@ it("streams events when an agent posts a review", async () => {
   while (!text.includes("issue.changed")) text += (await reader.read()).value;
   expect(text).toMatch(/event: comment\.created\ndata: \{.*"kind":"review_request"\}\n\n/);
   await reader.cancel();
+});
+
+it("serves projects, labels and references", async () => {
+  const project = await (await send("PATCH", "/api/projects/1", { repo_tag: "piano" })).json();
+  expect(project).toMatchObject({ id: 1, repo_tag: "piano" });
+  const made = await send("POST", "/api/projects/1/labels", { name: "New", colour: "#ABCDEF" });
+  expect(made.status).toBe(201);
+  const label = (await made.json()) as Label;
+  expect(label).toMatchObject({ name: "new", colour: "#abcdef", issue_count: 0 });
+  expect((await send("POST", "/api/projects/1/labels", { name: "new", colour: "#000000" })).status).toBe(409);
+  expect(await (await send("PATCH", `/api/labels/${label.id}`, { name: "newer" })).json()).toMatchObject({ name: "newer" });
+  const list = (await (await send("GET", "/api/projects/1/labels")).json()) as Label[];
+  expect(list.find((l) => l.id === label.id)?.name).toBe("newer");
+  const gone = await send("DELETE", `/api/labels/${label.id}`);
+  expect([gone.status, await gone.text()]).toEqual([204, ""]);
+  expect((await send("DELETE", `/api/labels/${label.id}`)).status).toBe(404);
+
+  const refs = (await (await send("GET", "/api/refs?ids=2,1")).json()) as IssueRef[];
+  expect(refs.map((r) => r.id)).toEqual([2, 1]);
+  expect(((await (await send("GET", "/api/refs?q=echo&project_id=1")).json()) as IssueRef[])[0].title).toMatch(/echo/);
+  expect((await send("GET", "/api/refs")).status).toBe(400);
+});
+
+it("edits a comment, and deletes an issue with an event", async () => {
+  const issue = (await (await send("POST", "/api/issues", { project_id: 1, title: "Short life" })).json()) as IssueDetail;
+  expect(issue.assignee).toBe("agent");
+  const comment = await (await send("POST", `/api/issues/${issue.id}/comments`, { body: "One" })).json();
+  const edited = await send("PATCH", `/api/comments/${comment.id}`, { body: "Two" });
+  expect(edited.status).toBe(200);
+  expect(await edited.json()).toMatchObject({ body: "Two", edited_at: expect.stringMatching(/Z$/) });
+
+  const stream = await fetch(`${base}/api/events`);
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  expect((await send("DELETE", `/api/issues/${issue.id}`)).status).toBe(204);
+  let text = "";
+  while (!text.includes("issue.deleted")) text += (await reader.read()).value;
+  expect(text).toContain(`event: issue.deleted\ndata: {"project_id":1,"issue_id":${issue.id}}\n\n`);
+  await reader.cancel();
+  expect((await send("GET", `/api/issues/${issue.id}`)).status).toBe(404);
+});
+
+describe("a new issue as a form", () => {
+  type Part = [name: string, value: string | File];
+  const post = (parts: Part[]) => {
+    const form = new FormData();
+    for (const [name, value] of parts) form.append(name, value);
+    return fetch(`${base}/api/issues`, { method: "POST", body: form });
+  };
+  const count = async () => ((await (await send("GET", "/api/issues")).json()) as IssueSummary[]).length;
+  const issue = (body = ""): Part => ["issue", JSON.stringify({ project_id: 1, title: "With files", body, labels: ["bug"] })];
+  const picture: Part = ["file", new File([new Uint8Array([0, 13, 10, 255])], "é shot.png")];
+
+  it("takes the files in order and fills in their addresses", async () => {
+    const res = await post([issue("![b](upload:2) ![a](upload:1)"), picture, ["file", new File(["text"], "log.txt")]]);
+    expect(res.status).toBe(201);
+    const made = (await res.json()) as IssueDetail;
+    const [a, b] = made.attachments;
+    expect(made.body).toBe(`![b](${b.url}) ![a](${a.url})`);
+    expect([a, b]).toMatchObject([{ filename: "é shot.png", size_bytes: 4 }, { filename: "log.txt" }]);
+    expect(await (await fetch(base + b.url)).text()).toBe("text");
+    expect((await post([issue()])).status).toBe(201); // Files are optional.
+  });
+
+  it.each<[string, Part[], RegExp]>([
+    ["file first", [picture, issue()], /"issue" must come first/],
+    ["issue twice", [issue(), issue()], /"issue" is there twice/],
+    ["issue after a file", [issue(), picture, issue()], /"issue" is there twice/],
+    ["unknown field", [issue(), ["draft", "1"], picture], /Unknown field "draft"/],
+    ["file as text", [issue(), ["file", "x"]], /must be a file with a name/],
+    ["bad JSON", [["issue", "{"], picture], /valid JSON/],
+    ["not an object", [["issue", "[]"], picture], /JSON object/],
+    ["unknown JSON field", [["issue", '{"project_id":1,"title":"x","status":"open"}']], /unknown field "status"/],
+    ["unknown label", [["issue", '{"project_id":1,"title":"x","labels":["no"]}'], picture], /no label "no"/],
+    ["upload:2 of 1", [issue("![](upload:2)"), picture], /uses upload:2, but there are 1 files/],
+    ["upload:0", [issue("![](upload:0)"), picture], /uses upload:0/],
+  ])("refuses %s, and creates nothing", async (_name, parts, message) => {
+    const before = await count();
+    const res = await post(parts);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(message);
+    expect(await count()).toBe(before);
+  });
+
+  it("refuses a form that can't be read", async () => {
+    const headers = { "Content-Type": "multipart/form-data; boundary=x" };
+    const res = await fetch(`${base}/api/issues`, { method: "POST", body: "not a form", headers });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/valid form/);
+  });
 });
 
 it("leaves other paths to Vite", async () => {

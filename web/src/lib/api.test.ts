@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  createIssue,
+  createLabel,
+  deleteIssue,
+  deleteLabel,
   deleteProject,
+  editComment,
   getIssue,
+  getRefs,
   listIssues,
+  listLabels,
   mediaStatus,
   postVerdict,
   subscribeEvents,
+  updateLabel,
+  updateProject,
   uploadAttachment,
 } from "./api";
 
@@ -52,6 +61,53 @@ describe("requests", () => {
     const fetch = stubFetch(async () => Response.json([]));
     await listIssues({ project_id: 2, status: undefined, q: "a&b" });
     expect(fetch.mock.calls[0][0]).toBe("/api/issues?project_id=2&q=a%26b");
+  });
+
+  it.each<[string, () => Promise<unknown>, string, string, unknown?]>([
+    ["updateProject", () => updateProject(3, { repo_tag: "" }), "PATCH", "/api/projects/3", { repo_tag: "" }],
+    ["listLabels", () => listLabels(3), "GET", "/api/projects/3/labels"],
+    ["createLabel", () => createLabel(3, { name: "ui", colour: "#112233" }), "POST", "/api/projects/3/labels", { name: "ui", colour: "#112233" }],
+    ["updateLabel", () => updateLabel(4, { name: "gui" }), "PATCH", "/api/labels/4", { name: "gui" }],
+    ["editComment", () => editComment(5, { body: "x", attachment_ids: [6] }), "PATCH", "/api/comments/5", { body: "x", attachment_ids: [6] }],
+    ["getRefs by id", () => getRefs({ ids: [1, 2, 3] }), "GET", "/api/refs?ids=1,2,3"],
+    ["getRefs by text", () => getRefs({ q: "a&b #1", project_id: 2 }), "GET", "/api/refs?q=a%26b+%231&project_id=2"],
+    ["getRefs without a project", () => getRefs({ q: "" }), "GET", "/api/refs?q="],
+    ["createIssue", () => createIssue({ project_id: 1, title: "x", assignee: "" }), "POST", "/api/issues", { project_id: 1, title: "x", assignee: "" }],
+    ["createIssue with an empty list", () => createIssue({ project_id: 1, title: "x" }, []), "POST", "/api/issues", { project_id: 1, title: "x" }],
+  ])("%s sends the right request", async (_name, call, method, path, body) => {
+    const reply = { id: 1 };
+    const fetch = stubFetch(async () => Response.json(reply));
+    await expect(call()).resolves.toEqual(reply);
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0];
+    expect([init?.method, url]).toEqual([method, path]);
+    expect(init?.body === undefined ? undefined : JSON.parse(init.body as string)).toEqual(body);
+    if (body) expect(init?.headers).toEqual({ "Content-Type": "application/json" });
+  });
+
+  it.each<[string, () => Promise<void>, string]>([
+    ["deleteLabel", () => deleteLabel(4), "/api/labels/4"],
+    ["deleteIssue", () => deleteIssue(5), "/api/issues/5"],
+  ])("%s accepts an empty reply", async (_name, call, path) => {
+    const fetch = stubFetch(async () => new Response(null, { status: 204 }));
+    await expect(call()).resolves.toBeUndefined();
+    expect(fetch.mock.calls[0]).toMatchObject([path, { method: "DELETE" }]);
+  });
+
+  it("asks for no references without a request", async () => {
+    const fetch = stubFetch(async () => Response.json([]));
+    await expect(getRefs({ ids: [] })).resolves.toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("passes the signal on for labels, references and new issues", async () => {
+    const fetch = stubFetch(async () => Response.json([]));
+    const { signal } = new AbortController();
+    await listLabels(1, signal);
+    await getRefs({ ids: [1] }, signal);
+    await getRefs({ q: "x" }, signal);
+    await createIssue({ project_id: 1, title: "x" }, undefined, signal);
+    expect(fetch.mock.calls.map(([, init]) => init?.signal)).toEqual([signal, signal, signal, signal]);
   });
 
   /** A board that takes files of up to `limit` bytes, or doesn't say if it is null. */
@@ -116,6 +172,29 @@ describe("requests", () => {
     expect((form.get("file") as File).name).toBe("shot.png");
     expect(form.has("set")).toBe(false);
     expect(init.headers).toBeUndefined();
+  });
+
+  it("creates an issue with files in one request, with the issue first", async () => {
+    const { sent } = stubBoard(() => 100);
+    const input = { project_id: 1, title: "x", body: "![b](upload:2)" };
+    await createIssue(input, [new File(["one"], "a.png"), new File(["two"], "b.png")]);
+    expect(sent()).toHaveLength(1);
+    const [url, init] = sent()[0];
+    expect([init!.method, url, init!.headers]).toEqual(["POST", "/api/issues", undefined]);
+    const parts = [...(init!.body as FormData)];
+    expect(parts.map(([name]) => name)).toEqual(["issue", "file", "file"]);
+    expect(JSON.parse(parts[0][1] as string)).toEqual(input);
+    expect(parts.slice(1).map(([, file]) => (file as File).name)).toEqual(["a.png", "b.png"]);
+  });
+
+  it("refuses a new issue with a file over the limit without sending any of it", async () => {
+    const { sent } = stubBoard(() => 1000);
+    const error = createIssue({ project_id: 1, title: "x" }, [bytes(10), bytes(1001)]);
+    await expect(error).rejects.toBeInstanceOf(ApiError);
+    await expect(error).rejects.toMatchObject({ status: 413, message: "The file is larger than the limit of 1000 bytes." });
+    expect(sent()).toHaveLength(0);
+    await createIssue({ project_id: 1, title: "x" }, [bytes(10), bytes(1000)]);
+    expect(sent()).toHaveLength(1);
   });
 });
 
@@ -182,6 +261,8 @@ describe("subscribeEvents", () => {
       kind: "note",
     });
     expect(a.onReconnect).not.toHaveBeenCalled();
+    streams[0].send("issue.deleted", { project_id: 1, issue_id: 42 });
+    expect(a.onEvent).toHaveBeenLastCalledWith({ type: "issue.deleted", project_id: 1, issue_id: 42 });
   });
 
   it("closes while hidden, then reopens and asks for a refetch", () => {

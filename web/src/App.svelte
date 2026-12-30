@@ -2,14 +2,16 @@
   import IssueDetail from "./components/IssueDetail.svelte";
   import { reuse } from "./components/IssueDetailReuse";
   import IssueList from "./components/IssueList.svelte";
+  import IssueListNew from "./components/IssueListNew.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Toasts from "./components/Toasts.svelte";
   import { ApiError, getIssue, listIssues, listProjects, subscribeEvents, type Connection } from "./lib/api";
   import { issueHref, issuesHref, router, type Route } from "./lib/router.svelte";
   import { showToast } from "./lib/toast.svelte";
-  import type { BoardEvent, IssueDetail as Issue, IssueFilter, IssueSummary, Project } from "./lib/types";
+  import type { BoardEvent, IssueDetail as Issue, IssueFilter, IssueListQuery, IssueSummary, Project } from "./lib/types";
 
   let projects = $state.raw<Project[]>([]);
+  let projectsLoaded = $state(false);
   // Each result remembers its route, so an old page never shows under a new address.
   let list = $state.raw<{ route: Route; issues: IssueSummary[] } | null>(null);
   let issue = $state.raw<Issue | null>(null);
@@ -30,7 +32,10 @@
     void projectsVersion;
     const abort = new AbortController();
     listProjects(abort.signal).then(
-      (result) => (projects = result),
+      (result) => {
+        projects = result;
+        projectsLoaded = true;
+      },
       (err) => {
         if (!abort.signal.aborted) showToast(messageOf(err), { tone: "error" });
       },
@@ -83,8 +88,8 @@
       if (target.name === "issue") {
         const result = await getIssue(target.id, signal);
         if (!signal.aborted) issue = reuse(issue, result);
-      } else if (target.name !== "not_found") {
-        const issues = await listIssues(filterOf(target), signal);
+      } else if (target.name === "queue" || target.name === "issues") {
+        const issues = await listIssues(filterOf(queryOf(target)), signal);
         if (!signal.aborted) list = { route: target, issues: reuse(list?.issues, issues) };
       }
       if (!signal.aborted) failure = null;
@@ -98,7 +103,8 @@
 
   function onEvent(event: BoardEvent) {
     // Status changes alter the counts beside each project.
-    if (event.type === "project.changed" || event.type === "issue.changed") projectsVersion++;
+    if (event.type === "project.changed" || event.type === "issue.changed" || event.type === "issue.deleted") projectsVersion++;
+    // If this is the issue that was deleted, the answer is a 404, which the page explains.
     if (route.name !== "issue" || event.type === "project.changed" || event.issue_id === route.id) viewVersion++;
     if (event.type === "comment.created" && event.kind === "review_request") {
       showToast(`New review on #${event.issue_id}`, { href: issueHref(event.issue_id) });
@@ -116,20 +122,26 @@
     else if (route.name === "issue" && route.id === updated.id) issue = reuse(issue, updated);
   }
 
-  const filterOf = (target: Route): IssueFilter =>
+  const queryOf = (target: Route): IssueListQuery =>
     target.name === "issues" ? target.filter : target.name === "queue" ? { status: "review" } : {};
+  /** The part of an address that the board can filter by. It doesn't know tabs, sorting or "none". */
+  const filterOf = ({ tab: _tab, sort: _sort, assignee, ...rest }: IssueListQuery): IssueFilter =>
+    assignee === "human" || assignee === "agent" ? { ...rest, assignee } : rest;
   const messageOf = (err: unknown) => (err instanceof ApiError ? err.message : "Something went wrong.");
-  const project = $derived(
-    route.name === "issues" ? projects.find((p) => p.id === route.filter.project_id) : undefined,
+  const projectId = $derived(
+    route.name === "issues" ? route.filter.project_id : route.name === "project_settings" ? route.projectId : undefined,
   );
+  const project = $derived(projects.find((p) => p.id === projectId));
   const listHeading = $derived.by(() => {
     if (route.name === "queue") return "To review";
-    return project?.name ?? (filterOf(route).project_id ? "Project" : "All issues");
+    return project?.name ?? (projectId ? "Project" : "All issues");
   });
 
   const title = $derived.by(() => {
     let page = "";
     if (route.name === "issue") page = issue?.id === route.id ? `#${route.id} ${issue.title}` : `#${route.id}`;
+    else if (route.name === "new_issue") page = "New issue";
+    else if (route.name === "project_settings") page = project ? `Settings of ${project.name}` : "Project settings";
     else if (route.name !== "not_found") page = listHeading;
     const waiting = projects.reduce((sum, p) => sum + p.counts.review, 0);
     return `${waiting ? `(${waiting}) ` : ""}${page ? `${page} · ` : ""}Review board`;
@@ -144,7 +156,7 @@
   // Names the search that these results are for, not the one still loading.
   const emptyText = $derived.by(() => {
     if (route.name === "queue") return "Nothing to review.";
-    const q = shownList && filterOf(shownList.route).q;
+    const q = shownList && queryOf(shownList.route).q;
     return q ? `No issues match “${q}”.` : "No issues found.";
   });
 
@@ -202,12 +214,39 @@
         {:else if failure?.route !== route}
           <p class="text-muted">Loading…</p>
         {/if}
+      {:else if route.name === "new_issue"}
+        <h1 class="mb-3 text-lg font-semibold">New issue</h1>
+        <!-- The form chooses the project when it opens, so it needs them all. -->
+        {#if projectsLoaded}
+          {#key route}
+            <IssueListNew
+              {projects}
+              projectId={route.projectId}
+              onCreated={(created) => (location.hash = issueHref(created.id))}
+              onCancel={() => (location.hash = issuesHref({ project_id: route.name === "new_issue" ? route.projectId : undefined }))}
+            />
+          {/key}
+        {:else}
+          <p class="text-muted">Loading…</p>
+        {/if}
+      {:else if route.name === "project_settings"}
+        {#if project}
+          <h1 class="mb-3 text-lg font-semibold break-words">Settings of {project.name}</h1>
+          <p>
+            There is nothing to set here yet.
+            <a class="text-accent hover:underline" href={issuesHref({ project_id: project.id })}>Show its issues</a>
+          </p>
+        {:else if projectsLoaded}
+          <p>This project doesn't exist. <a class="text-accent hover:underline" href={issuesHref()}>Show all issues</a></p>
+        {:else}
+          <p class="text-muted">Loading…</p>
+        {/if}
       {:else if shownList}
         <IssueList
           heading={listHeading}
           issues={shownList.issues}
           {emptyText}
-          filter={filterOf(route)}
+          filter={queryOf(route)}
           showFilter={route.name === "issues"}
           {projects}
         />

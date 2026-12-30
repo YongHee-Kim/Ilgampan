@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown, sanitize } from "./markdown";
 
@@ -276,6 +278,22 @@ describe("links", () => {
 
   it("does not put a link in a link", () => {
     expect(renderMarkdown("[see #42](https://example.com)").querySelectorAll("a")).toHaveLength(1);
+  });
+});
+
+// The server finds mentions with a parser of its own, so both are tested with the same examples.
+describe("mentions of issues, as the server finds them", () => {
+  const file = resolve(import.meta.dirname, "../../../internal/board/testdata/mentions.json");
+  const examples = JSON.parse(readFileSync(file, "utf8")) as { about: string; text: string; mentions: number[] }[];
+
+  it("has examples", () => expect(examples.length).toBeGreaterThan(50));
+
+  it.each(examples)("$about: $text", ({ text, mentions }) => {
+    // A link that was written out, such as [a #2](#/issues/2), isn't a mention.
+    const found = [...renderMarkdown(text).querySelectorAll("a")]
+      .filter((a) => /^#\d+$/.test(a.textContent) && a.getAttribute("href") === `#/issues/${a.textContent.slice(1)}`)
+      .map((a) => Number(a.textContent.slice(1)));
+    expect([...new Set(found)]).toEqual(mentions);
   });
 });
 

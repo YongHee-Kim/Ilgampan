@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoardEvent, Health, Status } from "../src/lib/types.ts";
 import { landscape, seededStore, strikes } from "./seed.ts";
-import { HttpError, MAX_UPLOAD_BYTES, type MockStore } from "./store.ts";
+import { HttpError, MAX_UPLOAD_BYTES, type MockStore, type NewFile } from "./store.ts";
 
 const HEARTBEAT_MS = 25_000;
 const MULTIPART_ALLOWANCE = 1024 * 1024;
@@ -35,24 +35,41 @@ export function createMockHandler(): MockHandler {
         return json(res, 200, store.listProjects());
       case "POST /api/projects":
         return json(res, 201, store.createProject(await readJson(req)));
+      case "PATCH /api/projects/:id":
+        return json(res, 200, store.updateProject(id, await readJson(req)));
       case "DELETE /api/projects/:id":
         store.deleteProject(id);
-        res.writeHead(204).end();
-        return;
+        return noContent(res);
+      case "GET /api/projects/:id/labels":
+        return json(res, 200, store.listLabels(id));
+      case "POST /api/projects/:id/labels":
+        return json(res, 201, store.createLabel(id, await readJson(req)));
+      case "PATCH /api/labels/:id":
+        return json(res, 200, store.updateLabel(id, await readJson(req)));
+      case "DELETE /api/labels/:id":
+        store.deleteLabel(id);
+        return noContent(res);
       case "GET /api/issues":
         return json(res, 200, store.listIssues(url.searchParams));
       case "POST /api/issues":
-        return json(res, 201, store.createIssue(await readJson(req)));
+        return json(res, 201, isForm(req) ? await createWithFiles(store, req) : store.createIssue(await readJson(req)));
       case "GET /api/issues/:id":
         return json(res, 200, store.getIssue(id));
       case "PATCH /api/issues/:id":
         return json(res, 200, store.updateIssue(id, await readJson(req)));
+      case "DELETE /api/issues/:id":
+        store.deleteIssue(id);
+        return noContent(res);
       case "POST /api/issues/:id/comments":
         return json(res, 201, store.addComment(id, await readJson(req)));
+      case "PATCH /api/comments/:id":
+        return json(res, 200, store.editComment(id, await readJson(req)));
       case "POST /api/issues/:id/verdict":
         return json(res, 200, store.postVerdict(id, await readJson(req)));
       case "POST /api/issues/:id/attachments":
         return json(res, 201, await upload(store, id, req));
+      case "GET /api/refs":
+        return json(res, 200, store.getRefs(url.searchParams));
       case "GET /api/media/:id":
       case "HEAD /api/media/:id":
         return sendMedia(store, id, req, res);
@@ -65,20 +82,18 @@ export function createMockHandler(): MockHandler {
       case "POST /mock/post-review":
         return json(res, 201, simulateReview(store, await readJson(req)));
       case "POST /mock/reply": {
-        const input = await readJson(req);
-        const issueId = Number(input.issue_id);
-        store.agentReply(issueId, String(input.body ?? "Starting now."), input.status as Status | undefined, "mock-agent");
+        const { issue_id, body = "Starting now.", status, ...more } = await readJson(req);
+        const issueId = Number(issue_id);
+        store.agentReply(issueId, String(body), status as Status | undefined, "mock-agent", more);
         return json(res, 201, store.getIssue(issueId));
       }
       case "POST /mock/expire-drafts":
         store.expireDrafts();
-        res.writeHead(204).end();
-        return;
+        return noContent(res);
       case "POST /mock/reset":
         reset();
         for (const p of store.listProjects()) broadcast({ type: "project.changed", project_id: p.id });
-        res.writeHead(204).end();
-        return;
+        return noContent(res);
       default:
         throw new HttpError(404, "Not found.");
     }
@@ -139,6 +154,10 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 }
 
+function noContent(res: ServerResponse) {
+  res.writeHead(204).end();
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -153,25 +172,52 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
 }
 
 async function readJson(req: IncomingMessage): Promise<Input> {
-  const raw = (await readBody(req, MULTIPART_ALLOWANCE)).toString("utf8");
+  return parseJson((await readBody(req, MULTIPART_ALLOWANCE)).toString("utf8") || "{}");
+}
+
+function parseJson(raw: string): Input {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(raw || "{}");
-    if (value && typeof value === "object" && !Array.isArray(value)) return value as Input;
+    value = JSON.parse(raw);
   } catch {
-    // Reported below.
+    throw new HttpError(400, "The request isn't valid JSON.");
   }
-  throw new HttpError(400, "The request isn't valid JSON.");
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Input;
+  throw new HttpError(400, "The request must be a JSON object.");
+}
+
+const isForm = (req: IncomingMessage) => /^multipart\/form-data\s*(?:;|$)/i.test(req.headers["content-type"] ?? "");
+
+async function readForm(req: IncomingMessage, limit: number): Promise<FormData> {
+  const body = await readBody(req, limit);
+  try {
+    const headers = { "Content-Type": req.headers["content-type"] ?? "" };
+    return await new Response(new Uint8Array(body), { headers }).formData();
+  } catch {
+    throw new HttpError(400, "The upload isn't a valid form, or it stopped early. Try again.");
+  }
+}
+
+/** A new issue as a form: `issue` as JSON, and then its files. */
+async function createWithFiles(store: MockStore, req: IncomingMessage) {
+  // The limit is for each file, and the store checks it.
+  const [first, ...rest] = [...(await readForm(req, Infinity))];
+  if (!first) throw new HttpError(400, 'Send the issue as JSON, in the field "issue".');
+  const [name, issue] = first;
+  if (name !== "issue") throw new HttpError(400, `The field "issue" must come first, not "${name}".`);
+  const input = parseJson(typeof issue === "string" ? issue : await issue.text());
+  const files: NewFile[] = [];
+  for (const [field, file] of rest) {
+    if (field === "issue") throw new HttpError(400, 'The field "issue" is there twice.');
+    if (field !== "file") throw new HttpError(400, `Unknown field "${field}". Use issue, then file.`);
+    if (typeof file === "string" || !file.name) throw new HttpError(400, 'The field "file" must be a file with a name.');
+    files.push({ filename: file.name, data: Buffer.from(await file.arrayBuffer()) });
+  }
+  return store.createIssue(input, "human", "", files);
 }
 
 async function upload(store: MockStore, issueId: number, req: IncomingMessage) {
-  const body = await readBody(req, MAX_UPLOAD_BYTES + MULTIPART_ALLOWANCE);
-  let form: FormData;
-  try {
-    const headers = { "Content-Type": req.headers["content-type"] ?? "" };
-    form = await new Response(new Uint8Array(body), { headers }).formData();
-  } catch {
-    throw new HttpError(400, "The upload isn't valid multipart data.");
-  }
+  const form = await readForm(req, MAX_UPLOAD_BYTES + MULTIPART_ALLOWANCE);
   const file = form.get("file");
   if (!file || typeof file === "string") throw new HttpError(400, "Attach a file.");
   const field = (name: string) => {

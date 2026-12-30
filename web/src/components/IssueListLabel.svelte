@@ -1,17 +1,27 @@
 <script lang="ts">
+  import { labelBadgeClass, labelStyle } from "../lib/labels";
   import { issuesHref } from "../lib/router.svelte";
-  import type { IssueFilter } from "../lib/types";
+  import type { IssueLabel, IssueListQuery } from "../lib/types";
 
   interface Props {
-    label: string;
+    label: IssueLabel;
     /** Kept when the label is clicked. */
-    filter?: IssueFilter;
+    filter?: IssueListQuery;
+    /** False where a click means something else, or nothing. */
+    link?: boolean;
   }
-  let { label, filter = {} }: Props = $props();
+  let { label, filter = {}, link = true }: Props = $props();
+
+  const badge = ["inline-block max-w-full truncate rounded-full px-2 align-bottom text-xs font-medium", labelBadgeClass];
 </script>
 
-<a
-  class="inline-block max-w-full truncate rounded-full border border-line bg-surface px-2 text-xs text-muted hover:border-accent hover:text-accent"
-  href={issuesHref({ ...filter, label })}
-  title={`Show issues labelled ${label}`}>{label}</a
->
+{#if link}
+  <a
+    class={[badge, "hover:underline"]}
+    style={labelStyle(label.colour)}
+    href={issuesHref({ ...filter, label: label.name })}
+    title={label.description || `Show issues labelled ${label.name}`}>{label.name}</a
+  >
+{:else}
+  <span class={badge} style={labelStyle(label.colour)} title={label.description || `Label: ${label.name}`}>{label.name}</span>
+{/if}

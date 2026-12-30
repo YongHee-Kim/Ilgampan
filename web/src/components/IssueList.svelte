@@ -1,6 +1,6 @@
 <script lang="ts">
   import { issueHref, issuesHref } from "../lib/router.svelte";
-  import type { IssueFilter, IssueSummary, Project } from "../lib/types";
+  import type { IssueListQuery, IssueSummary, Project } from "../lib/types";
   import IssueListBadge from "./IssueListBadge.svelte";
   import IssueListLabel from "./IssueListLabel.svelte";
   import IssueListNew from "./IssueListNew.svelte";
@@ -13,7 +13,7 @@
     issues: IssueSummary[];
     emptyText: string;
     /** What the list shows now. Clicking a label adds to it. */
-    filter: IssueFilter;
+    filter: IssueListQuery;
     /** Shows the search box, and the filter with links that remove its parts. */
     showFilter: boolean;
     projects: Project[];
@@ -24,7 +24,7 @@
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 </script>
 
-{#snippet removable(text: string, rest: IssueFilter)}
+{#snippet removable(text: string, rest: IssueListQuery)}
   <a class="rounded-full border border-line bg-surface px-2 py-0.5 text-xs hover:border-accent" href={issuesHref(rest)}>
     <span class="sr-only">Remove filter:</span>
     {text} <span aria-hidden="true">×</span>
@@ -77,7 +77,7 @@
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <a class="max-w-full font-medium break-words hover:text-accent" href={issueHref(issue.id)}>{issue.title}</a>
-            {#each issue.labels as label (label)}<IssueListLabel {label} {filter} />{/each}
+            {#each issue.labels as label (label.name)}<IssueListLabel {label} {filter} />{/each}
           </div>
           <div class="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">
             <span>{issue.project_slug}</span>

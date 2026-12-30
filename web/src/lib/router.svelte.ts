@@ -1,34 +1,60 @@
-import type { IssueFilter, Status } from "./types";
+import type { AssigneeFilter, IssueListQuery, IssueSort, IssueTab, Status } from "./types";
 
 export type Route =
   | { name: "queue" }
-  | { name: "issues"; filter: IssueFilter }
-  | { name: "issue"; id: number }
+  | { name: "issues"; filter: IssueListQuery }
+  | { name: "new_issue"; projectId?: number }
+  | { name: "issue"; id: number; commentId?: number }
+  | { name: "project_settings"; projectId: number }
   | { name: "not_found" };
 
-const STATUSES: readonly string[] = ["open", "in_progress", "review", "closed"];
+const TABS: readonly IssueTab[] = ["open", "closed"];
+const STATUSES: readonly Status[] = ["open", "in_progress", "review", "closed"];
+const ASSIGNEES: readonly AssigneeFilter[] = ["human", "agent", "none"];
+const SORTS: readonly IssueSort[] = ["updated", "newest", "oldest", "comments"];
 
 export function parseRoute(hash: string): Route {
-  const [path, query = ""] = hash.replace(/^#/, "").split("?", 2);
+  const [path, search = ""] = hash.replace(/^#/, "").split("?", 2);
+  const query = new URLSearchParams(search);
   if (path === "" || path === "/") return { name: "queue" };
-  if (path === "/issues") return { name: "issues", filter: parseFilter(new URLSearchParams(query)) };
-  const match = /^\/issues\/(\d+)$/.exec(path);
-  return match ? { name: "issue", id: Number(match[1]) } : { name: "not_found" };
+  if (path === "/issues") return { name: "issues", filter: parseFilter(query) };
+  if (path === "/issues/new") {
+    const projectId = idIn(query, "project_id");
+    return projectId ? { name: "new_issue", projectId } : { name: "new_issue" };
+  }
+  const issue = /^\/issues\/(\d+)$/.exec(path);
+  if (issue) {
+    const id = Number(issue[1]);
+    const commentId = idIn(query, "comment");
+    return commentId ? { name: "issue", id, commentId } : { name: "issue", id };
+  }
+  const settings = /^\/projects\/(\d+)\/settings$/.exec(path);
+  return settings ? { name: "project_settings", projectId: Number(settings[1]) } : { name: "not_found" };
 }
 
-function parseFilter(query: URLSearchParams): IssueFilter {
-  const filter: IssueFilter = {};
-  const projectId = Number(query.get("project_id"));
-  const status = query.get("status") ?? "";
-  if (Number.isInteger(projectId) && projectId > 0) filter.project_id = projectId;
-  if (STATUSES.includes(status)) filter.status = status as Status;
-  if (query.get("label")) filter.label = query.get("label")!;
-  if (query.get("q")) filter.q = query.get("q")!;
-  return filter;
+/** Leaves out whatever isn't valid. */
+function parseFilter(query: URLSearchParams): IssueListQuery {
+  const all: IssueListQuery = {
+    project_id: idIn(query, "project_id"),
+    tab: oneOf(TABS, query.get("tab")),
+    status: oneOf(STATUSES, query.get("status")),
+    assignee: oneOf(ASSIGNEES, query.get("assignee")),
+    label: query.get("label") || undefined,
+    sort: oneOf(SORTS, query.get("sort")),
+    q: query.get("q") || undefined,
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)) as IssueListQuery;
+}
+
+const oneOf = <T extends string>(allowed: readonly T[], value: string | null) => allowed.find((v) => v === value);
+
+function idIn(query: URLSearchParams, name: string): number | undefined {
+  const id = Number(/^[1-9]\d*$/.exec(query.get(name) ?? "")?.[0]);
+  return Number.isSafeInteger(id) ? id : undefined;
 }
 
 /** Links to an issue list, keeping the filter in the address so Back works. */
-export function issuesHref(filter: IssueFilter = {}): string {
+export function issuesHref(filter: IssueListQuery = {}): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(filter)) {
     if (value !== undefined && value !== "") query.set(key, String(value));
@@ -36,7 +62,15 @@ export function issuesHref(filter: IssueFilter = {}): string {
   return query.size ? `#/issues?${query}` : "#/issues";
 }
 
-export const issueHref = (id: number) => `#/issues/${id}`;
+/** With a comment, links to that place on the issue's page. */
+export const issueHref = (id: number, commentId?: number) =>
+  commentId === undefined ? `#/issues/${id}` : `#/issues/${id}?comment=${commentId}`;
+
+/** With a project, it is already chosen in the form. */
+export const newIssueHref = (projectId?: number) =>
+  projectId === undefined ? "#/issues/new" : `#/issues/new?project_id=${projectId}`;
+
+export const projectSettingsHref = (id: number) => `#/projects/${id}/settings`;
 
 let current = $state.raw<Route>(parseRoute(location.hash));
 window.addEventListener("hashchange", () => (current = parseRoute(location.hash)));

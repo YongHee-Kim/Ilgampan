@@ -2,16 +2,23 @@ import type {
   Attachment,
   BoardEvent,
   Comment,
+  CommentEdit,
   Health,
   IssueDetail,
   IssueFilter,
   IssuePatch,
+  IssueRef,
   IssueSummary,
+  Label,
+  LabelPatch,
   NewComment,
   NewIssue,
+  NewLabel,
   NewProject,
   NewVerdict,
   Project,
+  ProjectPatch,
+  RefQuery,
   UploadOptions,
   WebPlayer,
 } from "./types";
@@ -73,7 +80,23 @@ export const listProjects = (signal?: AbortSignal) =>
 
 export const createProject = (input: NewProject) => request<Project>("POST", "/api/projects", input);
 
+export const updateProject = (id: number, patch: ProjectPatch) =>
+  request<Project>("PATCH", `/api/projects/${id}`, patch);
+
 export const deleteProject = (id: number) => request<void>("DELETE", `/api/projects/${id}`);
+
+// Labels
+
+export const listLabels = (projectId: number, signal?: AbortSignal) =>
+  request<Label[]>("GET", `/api/projects/${projectId}/labels`, undefined, signal);
+
+export const createLabel = (projectId: number, input: NewLabel) =>
+  request<Label>("POST", `/api/projects/${projectId}/labels`, input);
+
+/** The change shows on every issue that has the label. */
+export const updateLabel = (id: number, patch: LabelPatch) => request<Label>("PATCH", `/api/labels/${id}`, patch);
+
+export const deleteLabel = (id: number) => request<void>("DELETE", `/api/labels/${id}`);
 
 // Issues
 
@@ -86,7 +109,22 @@ export function listIssues(filter: IssueFilter = {}, signal?: AbortSignal): Prom
   return request("GET", `/api/issues${suffix}`, undefined, signal);
 }
 
-export const createIssue = (input: NewIssue) => request<IssueDetail>("POST", "/api/issues", input);
+/**
+ * With files, everything goes in one request, so that an agent never sees half an issue. In the description,
+ * `upload:1` as the address of a link or picture stands for the first file.
+ */
+export async function createIssue(
+  input: NewIssue,
+  files: readonly File[] = [],
+  signal?: AbortSignal,
+): Promise<IssueDetail> {
+  if (!files.length) return request("POST", "/api/issues", input, signal);
+  await checkSizes(files, signal);
+  const form = new FormData();
+  form.append("issue", JSON.stringify(input)); // The board needs it before the files.
+  for (const file of files) form.append("file", file, file.name);
+  return request("POST", "/api/issues", form, signal);
+}
 
 export const getIssue = (id: number, signal?: AbortSignal) =>
   request<IssueDetail>("GET", `/api/issues/${id}`, undefined, signal);
@@ -94,8 +132,25 @@ export const getIssue = (id: number, signal?: AbortSignal) =>
 export const updateIssue = (id: number, patch: IssuePatch) =>
   request<IssueDetail>("PATCH", `/api/issues/${id}`, patch);
 
+export const deleteIssue = (id: number) => request<void>("DELETE", `/api/issues/${id}`);
+
 export const addComment = (issueId: number, input: NewComment) =>
   request<Comment>("POST", `/api/issues/${issueId}/comments`, input);
+
+/** Only for the user's own comments, and not for verdicts. */
+export const editComment = (id: number, input: CommentEdit) =>
+  request<Comment>("PATCH", `/api/comments/${id}`, input);
+
+/** Issues that don't exist are left out. */
+export async function getRefs(query: RefQuery, signal?: AbortSignal): Promise<IssueRef[]> {
+  if ("ids" in query) {
+    if (!query.ids.length) return []; // The board refuses an empty list.
+    return request("GET", `/api/refs?ids=${query.ids.join(",")}`, undefined, signal);
+  }
+  const search = new URLSearchParams({ q: query.q });
+  if (query.project_id !== undefined) search.set("project_id", String(query.project_id));
+  return request("GET", `/api/refs?${search}`, undefined, signal);
+}
 
 /** Rejects with a 409 ApiError if a newer review exists. Keep the user's text when that happens. */
 export const postVerdict = (issueId: number, input: NewVerdict) =>
@@ -109,21 +164,26 @@ export async function uploadAttachment(
   options: UploadOptions = {},
   signal?: AbortSignal,
 ): Promise<Attachment> {
-  // The browser would send all of a file before the board could refuse it. The limit is asked for
-  // each time, so that a board that was restarted with another one is never judged by the old one.
-  const limit = await fileLimit(signal);
-  if (limit !== undefined && file.size > limit) {
-    // The same words as the board's own.
-    const size = limit % (1 << 20) === 0 ? `${limit / (1 << 20)} MB` : `${limit} bytes`;
-    throw new ApiError(413, `The file is larger than the limit of ${size}.`);
-  }
-
+  await checkSizes([file], signal);
   const form = new FormData();
   if (options.draft) form.set("draft", "1");
   if (options.set) form.set("set", options.set);
   if (options.version) form.set("version", options.version);
   form.set("file", file, file.name);
   return request("POST", `/api/issues/${issueId}/attachments`, form, signal);
+}
+
+/**
+ * Refuses files that are too large before any of them is sent, because the browser would send all of a file
+ * before the board could refuse it. The limit is asked for each time, so that a board that was restarted with
+ * another one is never judged by the old one.
+ */
+async function checkSizes(files: readonly File[], signal?: AbortSignal): Promise<void> {
+  const limit = await fileLimit(signal);
+  if (limit === undefined || files.every((file) => file.size <= limit)) return;
+  // The same words as the board's own.
+  const size = limit % (1 << 20) === 0 ? `${limit / (1 << 20)} MB` : `${limit} bytes`;
+  throw new ApiError(413, `The file is larger than the limit of ${size}.`);
 }
 
 /** The largest file that the board takes, or undefined if it can't say. */
@@ -164,7 +224,13 @@ export interface EventListenerSet {
   onConnection?: (connection: Connection) => void;
 }
 
-const EVENT_TYPES = ["project.changed", "issue.changed", "comment.created", "attachment.created"] as const;
+const EVENT_TYPES = [
+  "project.changed",
+  "issue.changed",
+  "issue.deleted",
+  "comment.created",
+  "attachment.created",
+] as const satisfies readonly BoardEvent["type"][];
 const RETRY_MS = 3000;
 
 const subscribers = new Set<EventListenerSet>();

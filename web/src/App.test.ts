@@ -1,10 +1,25 @@
 import { render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MockStore } from "../mock/store";
+import { MockStore, type HttpError } from "../mock/store";
 import App from "./App.svelte";
 
 let store: MockStore;
 let sources: EventTarget[];
+let requests: string[];
+
+/** Waits until the page has seen the new address. */
+async function go(hash: string) {
+  if (location.hash === hash) return;
+  const seen = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
+  location.hash = hash;
+  await seen;
+}
+
+/** From now on, the page hears of every change in the store. */
+function connect() {
+  store.onEvent = ({ type, ...data }) =>
+    sources[0].dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+}
 
 beforeEach(() => {
   store = new MockStore();
@@ -23,16 +38,23 @@ beforeEach(() => {
       close() {}
     },
   );
+  requests = [];
   vi.stubGlobal("fetch", async (path: string) => {
+    requests.push(path);
     const url = new URL(path, "http://localhost");
     const id = /issues\/(\d+)/.exec(url.pathname)?.[1];
     if (url.pathname === "/api/projects") return Response.json(store.listProjects());
-    return Response.json(id ? store.getIssue(Number(id)) : store.listIssues(url.searchParams));
+    try {
+      return Response.json(id ? store.getIssue(Number(id)) : store.listIssues(url.searchParams));
+    } catch (err) {
+      const { status, message } = err as HttpError;
+      return Response.json({ error: message }, { status });
+    }
   });
 });
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
-  location.hash = "";
+  await go("");
 });
 
 it("adds a new review to the queue and shows a toast, without a reload", async () => {
@@ -102,4 +124,55 @@ it("keeps a half-written comment when the issue updates", async () => {
   store.agentReply(1, "Agent reply arrived");
   await screen.findByText("Agent reply arrived");
   expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("Half a thought");
+});
+
+it("explains that the issue on screen was deleted, and keeps what was written", async () => {
+  await go("#/issues/1");
+  render(App);
+  const box = (await screen.findByLabelText("Comment")) as HTMLTextAreaElement;
+  box.value = "Half a thought";
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  connect();
+  store.deleteIssue(1);
+  expect((await screen.findByRole("alert")).textContent).toContain("Issue #1 doesn't exist. It may have been deleted.");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("Half a thought");
+});
+
+it("takes a deleted issue off the list and out of the counts", async () => {
+  await go("#/issues");
+  render(App);
+  await screen.findByRole("link", { name: "First" });
+  await screen.findByTitle("1 not closed");
+  connect();
+  store.deleteIssue(1);
+  await screen.findByText("No issues found.");
+  await screen.findByTitle("0 not closed");
+});
+
+it("asks the board only for what it can filter by", async () => {
+  await go("#/issues?project_id=1&tab=closed&sort=oldest&assignee=none");
+  render(App);
+  await screen.findByRole("link", { name: "First" });
+  expect(requests).toContain("/api/issues?project_id=1");
+  await go("#/issues?assignee=human&tab=open");
+  await screen.findByText("No issues found.");
+  expect(requests).toContain("/api/issues?assignee=human");
+});
+
+it("opens the pages for a new issue and for a project's settings", async () => {
+  await go("#/issues/new?project_id=1");
+  render(App);
+  await screen.findByRole("form", { name: "New issue" });
+  expect(document.title).toBe("New issue · Review board");
+  expect(screen.getByLabelText<HTMLSelectElement>("Project").selectedOptions[0].textContent).toBe("Demo");
+  screen.getByRole("button", { name: "Cancel" }).click();
+  await screen.findByRole("link", { name: "First" });
+  expect(location.hash).toBe("#/issues?project_id=1");
+
+  await go("#/projects/1/settings");
+  await screen.findByRole("heading", { name: "Settings of Demo" });
+  expect(document.title).toBe("Settings of Demo · Review board");
+  await go("#/projects/9/settings");
+  await screen.findByText(/This project doesn't exist/);
+  expect(requests.filter((path) => path.startsWith("/api/issues"))).toEqual(["/api/issues?project_id=1"]);
 });

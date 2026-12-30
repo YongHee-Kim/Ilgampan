@@ -46,7 +46,7 @@ it("saves only the edited field, and puts the focus back", async () => {
   await fireEvent.input(screen.getByLabelText("New labels"), { target: { value: "Audio, , bass" } });
   await fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(update).toHaveBeenCalledWith(id, { labels: ["Audio", "bass"] });
-  await waitFor(() => expect(onChanged.mock.calls[0][0].labels).toEqual(["audio", "bass"]));
+  await waitFor(() => expect(onChanged.mock.calls[0][0].labels).toMatchObject([{ name: "audio" }, { name: "bass" }]));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit labels" })));
 });
 

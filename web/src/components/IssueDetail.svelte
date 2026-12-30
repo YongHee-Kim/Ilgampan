@@ -126,12 +126,12 @@
     <dd>
       <IssueDetailField
         name="labels"
-        value={issue.labels.join(", ")}
+        value={issue.labels.map((label) => label.name).join(", ")}
         hint="Separate labels with commas."
         save={(text) => change({ labels: splitLabels(text) })}
       >
         <span class="flex flex-wrap items-center gap-1">
-          {#each issue.labels as label (label)}<IssueListLabel {label} />{:else}<span class="text-muted">None</span>{/each}
+          {#each issue.labels as label (label.name)}<IssueListLabel {label} />{:else}<span class="text-muted">None</span>{/each}
         </span>
       </IssueDetailField>
     </dd>

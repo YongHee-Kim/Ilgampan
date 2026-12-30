@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { seededStore } from "../../mock/seed";
 import { ApiError, createIssue } from "../lib/api";
 import IssueList from "./IssueList.svelte";
+import IssueListLabel from "./IssueListLabel.svelte";
 
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
@@ -24,6 +25,22 @@ it("adds a clicked label to the filter", () => {
   render(IssueList, props());
   const link = screen.getByRole("link", { name: "bass" });
   expect(link.getAttribute("href")).toBe("#/issues?project_id=1&status=open&label=bass");
+  expect(link.title).toBe("Show issues labelled bass");
+});
+
+it("shows a label in its colour with its description, also without a link", async () => {
+  const label = { name: "bug", colour: "#d73a4a", description: "Something isn't working" };
+  const view = render(IssueListLabel, { label, filter: { sort: "newest", assignee: "none" } });
+  const link = screen.getByRole("link", { name: "bug" });
+  expect(link.getAttribute("href")).toBe("#/issues?sort=newest&assignee=none&label=bug");
+  expect(link.title).toBe("Something isn't working");
+  expect(link.style.getPropertyValue("--label-colour").trim()).toBe("#d73a4a");
+
+  await view.rerender({ label, link: false });
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByText("bug").title).toBe("Something isn't working");
+  await view.rerender({ label: { ...label, description: "" }, link: false });
+  expect(screen.getByText("bug").title).toBe("Label: bug");
 });
 
 it("hides the last verdict while a newer review is waiting", async () => {
