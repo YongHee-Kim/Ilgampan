@@ -2,15 +2,18 @@
   import { onDestroy } from "svelte";
   import {
     ApiError,
+    getBackupStatus,
     getDataMigration,
     getSettings,
     openSettingsPath,
     pickDataFolder,
+    startBackupNow,
     startDataMigration,
+    updateBackupSettings,
   } from "../lib/api";
   import { showToast } from "../lib/toast.svelte";
-  import type { GlobalSettings, MediaType, MigrationStatus } from "../lib/types";
-  import { buttonClass, primaryClass } from "./IssueListShared";
+  import type { BackupStatus, GlobalSettings, MediaType, MigrationStatus } from "../lib/types";
+  import { buttonClass, inputClass, primaryClass } from "./IssueListShared";
 
   const uid = $props.id();
   let settings = $state.raw<GlobalSettings | null>(null);
@@ -21,12 +24,23 @@
   let showDialog = $state(false);
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
+  let backup = $state.raw<BackupStatus | null>(null);
+  let backupError = $state("");
+  let backupNotice = $state("");
+  let savingBackup = $state(false);
+  let autoBackup = $state(false);
+  let backupRetention = $state(5);
+  let backupPollTimer: ReturnType<typeof setInterval> | undefined;
+
   function loadSettings() {
     const abort = new AbortController();
     loadError = "";
     getSettings(abort.signal).then(
       (result) => {
-        if (!abort.signal.aborted) settings = result;
+        if (abort.signal.aborted) return;
+        settings = result;
+        autoBackup = result.auto_backup;
+        backupRetention = result.backup_retention || 5;
       },
       (err) => {
         if (!abort.signal.aborted) loadError = err instanceof ApiError ? err.message : "Could not load settings.";
@@ -41,6 +55,10 @@
     if (pollTimer !== undefined) {
       clearInterval(pollTimer);
       pollTimer = undefined;
+    }
+    if (backupPollTimer !== undefined) {
+      clearInterval(backupPollTimer);
+      backupPollTimer = undefined;
     }
   }
   onDestroy(stopPolling);
@@ -116,11 +134,99 @@
     await beginMigration({ reset: true });
   }
 
-  async function openPath(target: "data" | "db" | "media" | "source" | "dest") {
+  async function openPath(target: "data" | "db" | "media" | "source" | "dest" | "backup" | "last_backup") {
     try {
       await openSettingsPath(target);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Could not open File Explorer.", { tone: "error" });
+    }
+  }
+
+  const backupPct = $derived.by(() => {
+    if (!backup) return 0;
+    if (backup.state === "done") return 100;
+    if (backup.total_bytes > 0) return Math.min(100, Math.round((backup.copied_bytes / backup.total_bytes) * 100));
+    if (backup.total_files > 0) return Math.min(100, Math.round((backup.copied_files / backup.total_files) * 100));
+    return 0;
+  });
+
+  async function chooseBackupFolder() {
+    if (picking || backup?.state === "running") return;
+    picking = true;
+    backupError = "";
+    backupNotice = "";
+    try {
+      const result = await pickDataFolder();
+      if (result.cancelled || !result.path) return;
+      settings = await updateBackupSettings({ backup_dir: result.path });
+      backupNotice = "Backup folder saved.";
+    } catch (err) {
+      backupError = err instanceof ApiError ? err.message : "Could not set backup folder.";
+    } finally {
+      picking = false;
+    }
+  }
+
+  async function saveBackupPrefs() {
+    if (savingBackup) return;
+    savingBackup = true;
+    backupError = "";
+    backupNotice = "";
+    try {
+      settings = await updateBackupSettings({
+        auto_backup: autoBackup,
+        backup_retention: Number(backupRetention) || 5,
+      });
+      backupNotice = "Backup preferences saved.";
+    } catch (err) {
+      backupError = err instanceof ApiError ? err.message : "Could not save backup preferences.";
+    } finally {
+      savingBackup = false;
+    }
+  }
+
+  async function runBackupNow() {
+    if (backup?.state === "running") return;
+    backupError = "";
+    backupNotice = "";
+    let target = settings?.backup_dir ?? "";
+    if (!target) {
+      picking = true;
+      try {
+        const picked = await pickDataFolder();
+        if (picked.cancelled || !picked.path) return;
+        settings = await updateBackupSettings({ backup_dir: picked.path });
+        target = picked.path;
+      } catch (err) {
+        backupError = err instanceof ApiError ? err.message : "Could not choose backup folder.";
+        return;
+      } finally {
+        picking = false;
+      }
+    }
+    try {
+      backup = await startBackupNow(target);
+      if (backupPollTimer !== undefined) clearInterval(backupPollTimer);
+      backupPollTimer = setInterval(async () => {
+        try {
+          const next = await getBackupStatus();
+          backup = next;
+          if (next.state === "done" || next.state === "error" || next.state === "idle") {
+            if (backupPollTimer !== undefined) clearInterval(backupPollTimer);
+            backupPollTimer = undefined;
+            if (next.state === "done") {
+              backupNotice = "Backup complete.";
+              loadSettings();
+            } else if (next.state === "error") {
+              backupError = next.error || "Backup failed.";
+            }
+          }
+        } catch {
+          // Retry on next tick.
+        }
+      }, 150);
+    } catch (err) {
+      backupError = err instanceof ApiError ? err.message : "Could not start backup.";
     }
   }
 </script>
@@ -210,6 +316,110 @@
       <p class="mt-2 text-xs text-muted">
         Choosing a new folder copies your database and media files to it automatically without deleting the original folder.
       </p>
+    </section>
+
+    <section class="rounded-md border border-line bg-surface p-4" aria-labelledby="{uid}-backup-heading">
+      <h2 id="{uid}-backup-heading" class="mb-3 font-semibold">Backups</h2>
+      <p class="mb-3 text-xs text-muted">
+        Takes a live-safe snapshot of <code class="font-mono">board.db</code> and copies <code class="font-mono">media/</code> without stopping
+        <code class="font-mono">Ilgampan.exe</code>.
+      </p>
+
+      <dl class="mb-4 space-y-2 text-xs">
+        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <dt class="w-28 shrink-0 text-muted">Backup folder</dt>
+          <dd class="min-w-0 flex-1">
+            {#if settings.backup_dir}
+              <button
+                type="button"
+                class="text-left font-mono break-all text-accent hover:underline"
+                onclick={() => openPath("backup")}>{settings.backup_dir}</button
+              >
+            {:else}
+              <span class="text-muted">Not set</span>
+            {/if}
+          </dd>
+        </div>
+        {#if settings.last_backup_path}
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <dt class="w-28 shrink-0 text-muted">Last backup</dt>
+            <dd class="min-w-0 flex-1">
+              <button
+                type="button"
+                class="text-left font-mono break-all text-accent hover:underline"
+                onclick={() => openPath("last_backup")}>{settings.last_backup_path}</button
+              >
+              {#if settings.last_backup_at}
+                <span class="ml-1 text-muted">({new Date(settings.last_backup_at).toLocaleString()})</span>
+              {/if}
+            </dd>
+          </div>
+        {/if}
+      </dl>
+
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class={primaryClass}
+          disabled={picking || backup?.state === "running"}
+          onclick={runBackupNow}
+        >
+          {backup?.state === "running" ? "Backing up…" : "Back up now"}
+        </button>
+        <button
+          type="button"
+          class={buttonClass}
+          disabled={picking || backup?.state === "running"}
+          onclick={chooseBackupFolder}
+        >
+          Choose backup folder…
+        </button>
+      </div>
+
+      {#if backup?.state === "running"}
+        <div class="mb-4 rounded-md border border-line bg-canvas p-3">
+          <div class="mb-1.5 h-2 w-full overflow-hidden rounded-full bg-surface">
+            <div class="h-full bg-accent transition-[width] duration-150" style="width: {backupPct}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-xs text-muted tabular-nums">
+            <span>{backup.copied_files} / {backup.total_files} files ({formatBytes(backup.copied_bytes)} / {formatBytes(backup.total_bytes)})</span>
+            <span>{backupPct}%</span>
+          </div>
+          {#if backup.current_file}
+            <p class="mt-1 truncate font-mono text-xs text-muted">{backup.current_file}</p>
+          {/if}
+        </div>
+      {/if}
+
+      <form
+        class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3 text-xs"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveBackupPrefs();
+        }}
+      >
+        <label class="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" class="size-4 accent-accent" bind:checked={autoBackup} />
+          <span>Automatic daily backup on startup</span>
+        </label>
+        <label class="flex items-center gap-1.5">
+          <span class="text-muted">Keep last</span>
+          <input
+            type="number"
+            min="1"
+            max="100"
+            class={[inputClass, "w-16 py-0.5 text-center"]}
+            bind:value={backupRetention}
+          />
+          <span class="text-muted">backups</span>
+        </label>
+        <button type="submit" class={buttonClass} disabled={savingBackup}>
+          {savingBackup ? "Saving…" : "Save schedule"}
+        </button>
+      </form>
+
+      {#if backupError}<p class="mt-2 text-xs text-fail" role="alert">{backupError}</p>{/if}
+      {#if backupNotice}<p class="mt-2 text-xs text-pass" role="status">{backupNotice}</p>{/if}
     </section>
 
     <section class="rounded-md border border-line bg-surface p-4" aria-labelledby="{uid}-stats-heading">

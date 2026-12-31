@@ -29,6 +29,7 @@ type IssueFilter struct {
 	Query     string // Text to find in the title or body
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means all
+	Offset    int    // Number of matching issues to skip
 }
 
 // CommentRange selects comments of one issue. The zero value means all.
@@ -76,6 +77,9 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 	if f.Limit < 0 {
 		c.fail("The limit can't be negative.")
 	}
+	if f.Offset < 0 {
+		c.fail("The offset can't be negative.")
+	}
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -101,6 +105,7 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 			Query:     strings.TrimSpace(f.Query),
 			Inbox:     f.Inbox,
 			Limit:     f.Limit,
+			Offset:    f.Offset,
 		})
 		return err
 	})

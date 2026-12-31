@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -275,8 +276,9 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
-			if review.Verdict != db.VerdictAmber {
-				return invalid("Only the user can close this issue. An agent may close one only after an amber verdict on its latest review.")
+			canClose := review.Verdict == db.VerdictAmber || (before.Author == db.AuthorAgent && errors.Is(err, db.ErrNotFound))
+			if !canClose {
+				return invalid("Only the user can close this issue. An agent may close one only after an amber verdict on its latest review, or if an agent created it and it has never been in review.")
 			}
 		}
 		p.Comment, err = w.AddComment(ctx, db.NewComment{
@@ -299,4 +301,76 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 		b.issueChanged(p.Issue)
 	}
 	return p, nil
+}
+
+// AgentIssueEdit holds the fields for [Board.AgentUpdateIssue].
+type AgentIssueEdit struct {
+	AgentName    string
+	Title        *string
+	Body         *string
+	RepoRef      *string
+	ExpectedBody *string // Optional. Another description than this is a conflict.
+}
+
+// AgentUpdateIssue lets an agent update title, body, or repo_ref on an issue
+// that was originally created by an agent. Human-created issues are read-only
+// for agents so agents cannot rewrite user specifications.
+func (b *Board) AgentUpdateIssue(ctx context.Context, projectSlug string, number int64, n AgentIssueEdit) (IssueDetail, error) {
+	if n.Title == nil && n.Body == nil && n.RepoRef == nil {
+		return IssueDetail{}, invalid("There is nothing to change. Provide title, body, or repo_ref.")
+	}
+	c := checker{}
+	c.line(&n.AgentName, "agent name", maxAgentName)
+	if n.Title != nil {
+		n.Title = new(*n.Title)
+		c.required(n.Title, "title", maxTitle)
+	}
+	if n.Body != nil {
+		n.Body = new(*n.Body)
+		c.prose(n.Body, "body", maxBody)
+	}
+	if n.RepoRef != nil {
+		n.RepoRef = new(*n.RepoRef)
+		c.line(n.RepoRef, "repo ref", maxRef)
+	}
+	if c.err != nil {
+		return IssueDetail{}, c.err
+	}
+
+	by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
+	var d IssueDetail
+	changed := false
+	err := b.update(ctx, func(w *db.Writer) error {
+		project, err := projectBySlug(ctx, w.Reader, projectSlug)
+		if err != nil {
+			return err
+		}
+		before, err := getIssueByNumber(ctx, w.Reader, project.ID, project.Slug, number)
+		if err != nil {
+			return err
+		}
+		if before.Author != db.AuthorAgent {
+			return invalid("Only agent-created issues can be edited by an agent.")
+		}
+		if n.ExpectedBody != nil && *n.ExpectedBody != before.Body {
+			return problem(KindConflict, nil, "The description has changed since you read it. Look at the new one before you change it.")
+		}
+		if _, err := w.UpdateIssue(ctx, by, before.ID, db.IssueUpdate{
+			Title:   n.Title,
+			Body:    n.Body,
+			RepoRef: n.RepoRef,
+		}); err != nil {
+			return err
+		}
+		d, err = b.readIssue(ctx, w.Reader, before.ID, CommentRange{})
+		changed = !reflect.DeepEqual(d.Issue, before)
+		return err
+	})
+	if err != nil {
+		return IssueDetail{}, err
+	}
+	if changed {
+		b.issueChanged(d.IssueSummary)
+	}
+	return d, nil
 }

@@ -186,3 +186,87 @@ func TestWatchReviewsNotifiesOnlyOnReviewRequest(t *testing.T) {
 		t.Errorf("got %d unexpected extra notifications", len(got))
 	}
 }
+
+func TestBackupManagerCopiesAndPrunes(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	dataDir := t.TempDir()
+	backupRoot := filepath.Join(t.TempDir(), "backups")
+
+	hub := events.NewHub()
+	b, closeBoard, err := openBoard(dataDir, 1<<20, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBoard()
+
+	if _, err := b.CreateProject(t.Context(), db.NewProject{Slug: "demo", Name: "Demo"}); err != nil {
+		t.Fatal(err)
+	}
+	mediaDir := filepath.Join(dataDir, "media", "1")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "1.png"), []byte("png-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-populate two older backup folders so retention=2 prunes the oldest.
+	old1 := filepath.Join(backupRoot, backupPrefix+"2025-01-01-000001")
+	old2 := filepath.Join(backupRoot, backupPrefix+"2025-01-02-000001")
+	for _, d := range []string{old1, old2} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var m backupManager
+	// Reject backup root inside data folder.
+	if _, err := m.start(b, dataDir, filepath.Join(dataDir, "sub"), 2); err == nil {
+		t.Fatal("expected subpath backup root to be rejected")
+	}
+
+	st, err := m.start(b, dataDir, backupRoot, 2)
+	if err != nil {
+		t.Fatalf("start backup: %v", err)
+	}
+	snapDir := st.DestDir
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cur := m.snapshot()
+		if cur.State == "done" {
+			if cur.CopiedFiles != 2 || cur.TotalFiles != 2 {
+				t.Errorf("copied %d/%d files, want 2/2", cur.CopiedFiles, cur.TotalFiles)
+			}
+			break
+		}
+		if cur.State == "error" {
+			t.Fatalf("backup failed: %s", cur.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for backup: %+v", cur)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Verify snapshot contains valid SQLite DB and copied media file.
+	snapDB, err := db.Open(t.Context(), filepath.Join(snapDir, "board.db"), time.Now)
+	if err != nil {
+		t.Fatalf("open backup db: %v", err)
+	}
+	projects, err := snapDB.ListProjects(t.Context())
+	snapDB.Close()
+	if err != nil || len(projects) != 1 || projects[0].Slug != "demo" {
+		t.Errorf("backup projects = %+v, err = %v", projects, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(snapDir, "media", "1", "1.png")); err != nil || string(got) != "png-bytes" {
+		t.Errorf("backup media file = %q, %v", got, err)
+	}
+	// Verify oldest backup was pruned (retention=2 keeps old2 and snapDir).
+	if _, err := os.Stat(old1); !os.IsNotExist(err) {
+		t.Errorf("expected oldest backup %s to be pruned, stat err = %v", old1, err)
+	}
+	if _, err := os.Stat(old2); err != nil {
+		t.Errorf("expected second-newest backup %s to remain: %v", old2, err)
+	}
+}

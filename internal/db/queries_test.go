@@ -360,7 +360,7 @@ func TestInbox(t *testing.T) {
 		}, WaitingOnNobody},
 		{"assigned to an agent by an agent", AuthorAgent, func(t *testing.T, d *DB, id int64) {
 			assign(t, d, Actor{AuthorAgent, "claude"}, id, AssigneeAgent)
-		}, WaitingOnNobody},
+		}, WaitingOnAgent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

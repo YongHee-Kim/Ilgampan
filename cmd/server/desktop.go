@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"log"
@@ -59,6 +60,39 @@ func runDesktop(opts options, dataDir string) error {
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: true,
 			WebviewUserDataPath:           filepath.Join(dataDir, "webview"),
+			WndProcInterceptor: func(_ uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
+				const (
+					wmAppCommand = 0x0319
+					wmXButtonUp  = 0x020C
+				)
+				win := mainWin.Load()
+				if win == nil {
+					return 0, false
+				}
+				switch msg {
+				case wmAppCommand:
+					cmd := (lParam >> 16) & 0x0FFF
+					if cmd == 1 { // APPCOMMAND_BROWSER_BACKWARD
+						win.ExecJS("window.history.back()")
+						return 1, true
+					}
+					if cmd == 2 { // APPCOMMAND_BROWSER_FORWARD
+						win.ExecJS("window.history.forward()")
+						return 1, true
+					}
+				case wmXButtonUp:
+					btn := (wParam >> 16) & 0xFFFF
+					if btn == 1 { // XBUTTON1
+						win.ExecJS("window.history.back()")
+						return 1, true
+					}
+					if btn == 2 { // XBUTTON2
+						win.ExecJS("window.history.forward()")
+						return 1, true
+					}
+				}
+				return 0, false
+			},
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: singleInstanceID(dataDir),
@@ -165,6 +199,19 @@ func runDesktop(opts options, dataDir string) error {
 		}
 		win.Hide()
 		e.Cancel()
+	})
+
+	// Forward resolved OS paths for oversize dropped files back to the editor.
+	win.OnWindowEvent(wailsevents.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		files := e.Context().DroppedFiles()
+		if len(files) == 0 {
+			return
+		}
+		raw, err := json.Marshal(files)
+		if err != nil {
+			return
+		}
+		win.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent('ilgampan:oversize-paths', { detail: %s }))", raw))
 	})
 
 	tray := app.SystemTray.New()

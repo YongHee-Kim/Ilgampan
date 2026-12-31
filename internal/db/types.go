@@ -228,6 +228,7 @@ type IssueFilter struct {
 	Query     string // Text to find in the title or body, ignoring ASCII case
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means no limit
+	Offset    int    // Number of matching rows to skip
 }
 
 // Comment is a comment with its checklist.

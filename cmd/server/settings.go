@@ -20,7 +20,12 @@ import (
 
 // appConfig is stored in %LOCALAPPDATA%\Ilgampan\settings.json.
 type appConfig struct {
-	DataDir string `json:"data_dir,omitempty"`
+	DataDir         string `json:"data_dir,omitempty"`
+	BackupDir       string `json:"backup_dir,omitempty"`
+	AutoBackup      bool   `json:"auto_backup,omitempty"`
+	BackupRetention int    `json:"backup_retention,omitempty"`
+	LastBackupAt    string `json:"last_backup_at,omitempty"`
+	LastBackupPath  string `json:"last_backup_path,omitempty"`
 }
 
 func defaultDataDir() (string, error) {
@@ -69,7 +74,7 @@ func saveConfig(cfg appConfig) error {
 	if err != nil {
 		return err
 	}
-	if cfg.DataDir == "" {
+	if cfg == (appConfig{}) {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -110,6 +115,11 @@ type settingsResponse struct {
 	MediaDir          string       `json:"media_dir"`
 	OverriddenByFlag  bool         `json:"overridden_by_flag"`
 	RestartRequired   bool         `json:"restart_required"`
+	BackupDir         string       `json:"backup_dir"`
+	AutoBackup        bool         `json:"auto_backup"`
+	BackupRetention   int          `json:"backup_retention"`
+	LastBackupAt      string       `json:"last_backup_at"`
+	LastBackupPath    string       `json:"last_backup_path"`
 	Stats             storageStats `json:"stats"`
 }
 
@@ -254,7 +264,9 @@ func (m *migrationManager) runCopy(srcDir, destDir string, resetToDefault bool) 
 	if resetToDefault {
 		cfgDir = ""
 	}
-	if err := saveConfig(appConfig{DataDir: cfgDir}); err != nil {
+	cfg, _ := loadConfig()
+	cfg.DataDir = cfgDir
+	if err := saveConfig(cfg); err != nil {
 		fail(fmt.Errorf("saving new data folder setting: %w", err))
 		return
 	}
@@ -336,6 +348,10 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output 
 
 func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool, pickFolder folderPickerFunc) func(*http.ServeMux) {
 	migrator := &migrationManager{}
+	backuper := &backupManager{}
+	if !overriddenByFlag {
+		maybeRunAutoBackup(backuper, b, activeDataDir)
+	}
 	if pickFolder == nil {
 		pickFolder = pickFolderPowerShell
 	}
@@ -373,7 +389,9 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 					return
 				}
 			}
-			if err := saveConfig(appConfig{DataDir: dir}); err != nil {
+			cfg, _ := loadConfig()
+			cfg.DataDir = dir
+			if err := saveConfig(cfg); err != nil {
 				writeSettingsError(w, http.StatusInternalServerError, "Could not save settings: "+err.Error())
 				return
 			}
@@ -425,6 +443,76 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 			writeSettingsJSON(w, http.StatusAccepted, st)
 		})
 
+		mux.HandleFunc("PATCH /api/settings/backup", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				BackupDir       *string `json:"backup_dir"`
+				AutoBackup      *bool   `json:"auto_backup"`
+				BackupRetention *int    `json:"backup_retention"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				writeSettingsError(w, http.StatusBadRequest, "Invalid JSON body.")
+				return
+			}
+			cfg, _ := loadConfig()
+			if in.BackupDir != nil {
+				dir := strings.TrimSpace(*in.BackupDir)
+				if dir != "" {
+					if !filepath.IsAbs(dir) {
+						writeSettingsError(w, http.StatusBadRequest, `The backup folder must be a full path, such as D:\Ilgampan-Backups.`)
+						return
+					}
+					dir = filepath.Clean(dir)
+				}
+				cfg.BackupDir = dir
+			}
+			if in.AutoBackup != nil {
+				cfg.AutoBackup = *in.AutoBackup
+			}
+			if in.BackupRetention != nil {
+				if *in.BackupRetention < 1 || *in.BackupRetention > 100 {
+					writeSettingsError(w, http.StatusBadRequest, "Retention must be between 1 and 100 backups.")
+					return
+				}
+				cfg.BackupRetention = *in.BackupRetention
+			}
+			if err := saveConfig(cfg); err != nil {
+				writeSettingsError(w, http.StatusInternalServerError, "Could not save backup settings: "+err.Error())
+				return
+			}
+			resp, err := buildSettingsResponse(r.Context(), b, activeDataDir, overriddenByFlag)
+			if err != nil {
+				writeSettingsError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeSettingsJSON(w, http.StatusOK, resp)
+		})
+
+		mux.HandleFunc("GET /api/settings/backup/status", func(w http.ResponseWriter, r *http.Request) {
+			writeSettingsJSON(w, http.StatusOK, backuper.snapshot())
+		})
+
+		mux.HandleFunc("POST /api/settings/backup/run", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				BackupDir string `json:"backup_dir"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			cfg, _ := loadConfig()
+			targetDir := strings.TrimSpace(in.BackupDir)
+			if targetDir == "" {
+				targetDir = cfg.BackupDir
+			}
+			retention := cfg.BackupRetention
+			if retention <= 0 {
+				retention = 5
+			}
+			st, err := backuper.start(b, activeDataDir, targetDir, retention)
+			if err != nil {
+				writeSettingsError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeSettingsJSON(w, http.StatusAccepted, st)
+		})
+
 		mux.HandleFunc("POST /api/settings/open", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Target string `json:"target"`
@@ -436,6 +524,8 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 			var targetPath string
 			var selectFile bool
 			mig := migrator.snapshot()
+			bak := backuper.snapshot()
+			cfg, _ := loadConfig()
 			switch in.Target {
 			case "data":
 				targetPath = activeDataDir
@@ -448,8 +538,16 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 				targetPath = mig.SourceDir
 			case "dest":
 				targetPath = mig.DestDir
+			case "backup":
+				targetPath = cfg.BackupDir
+			case "last_backup":
+				if bak.DestDir != "" {
+					targetPath = bak.DestDir
+				} else {
+					targetPath = cfg.LastBackupPath
+				}
 			default:
-				writeSettingsError(w, http.StatusBadRequest, `Unknown target. Use "data", "db", "media", "source", or "dest".`)
+				writeSettingsError(w, http.StatusBadRequest, `Unknown target. Use "data", "db", "media", "source", "dest", "backup", or "last_backup".`)
 				return
 			}
 			if targetPath == "" {
@@ -511,6 +609,32 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})
+
+		mux.HandleFunc("POST /api/open-local-file", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Path string `json:"path"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				writeSettingsError(w, http.StatusBadRequest, "Invalid JSON body.")
+				return
+			}
+			p := strings.TrimSpace(in.Path)
+			if p == "" || !filepath.IsAbs(p) {
+				writeSettingsError(w, http.StatusBadRequest, "Local file path must be an absolute path.")
+				return
+			}
+			clean := filepath.Clean(p)
+			info, err := os.Stat(clean)
+			if err != nil {
+				writeSettingsError(w, http.StatusNotFound, "Local file not found: "+clean)
+				return
+			}
+			if err := openInExplorer(clean, !info.IsDir()); err != nil {
+				writeSettingsError(w, http.StatusInternalServerError, "Could not open File Explorer: "+err.Error())
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
 	}
 }
 
@@ -525,6 +649,10 @@ func buildSettingsResponse(ctx context.Context, b *board.Board, activeDataDir st
 		wantDir = filepath.Clean(cfg.DataDir)
 	}
 	stats := collectStorageStats(ctx, b, activeDataDir)
+	retention := cfg.BackupRetention
+	if retention <= 0 {
+		retention = 5
+	}
 	return settingsResponse{
 		DataDir:           activeDataDir,
 		DefaultDataDir:    defDir,
@@ -533,6 +661,11 @@ func buildSettingsResponse(ctx context.Context, b *board.Board, activeDataDir st
 		MediaDir:          filepath.Join(activeDataDir, "media"),
 		OverriddenByFlag:  overriddenByFlag,
 		RestartRequired:   !overriddenByFlag && !strings.EqualFold(filepath.Clean(activeDataDir), filepath.Clean(wantDir)),
+		BackupDir:         cfg.BackupDir,
+		AutoBackup:        cfg.AutoBackup,
+		BackupRetention:   retention,
+		LastBackupAt:      cfg.LastBackupAt,
+		LastBackupPath:    cfg.LastBackupPath,
 		Stats:             stats,
 	}, nil
 }

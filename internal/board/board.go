@@ -158,6 +158,11 @@ func (b *Board) Close() error {
 	return errors.Join(errs...)
 }
 
+// BackupDB writes a consistent snapshot of the live SQLite database to destPath.
+func (b *Board) BackupDB(ctx context.Context, destPath string) error {
+	return b.db.BackupTo(ctx, destPath)
+}
+
 // The helpers below publish an event. Call them only after a commit.
 
 func (b *Board) projectChanged(id int64) {

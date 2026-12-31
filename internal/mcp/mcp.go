@@ -60,6 +60,7 @@ func newServer(b *board.Board) *sdk.Server {
 	addTool(s, "get_issue", true, "Read an issue with its latest 10 comments. "+
 		"Files are in the Media folder under the names shown, such as 109.wav.", getSchema, t.getIssue)
 	addTool(s, "create_issue", false, "Create an issue.", createSchema, t.createIssue)
+	addTool(s, "update_issue", false, "Update title, body, or repo_ref of an agent-created issue.", updateIssueSchema, t.updateIssue)
 	addTool(s, "post_review", false, "Ask the user to review work on an issue. Copies the files to the board, "+
 		"sets the status to review and replaces a review still waiting. If a file fails, nothing is posted.", reviewSchema, t.postReview)
 	addTool(s, "reply_issue", false, "Comment on an issue, which takes it out of the inbox.", replySchema, t.replyIssue)
@@ -119,9 +120,12 @@ type tools struct{ b *board.Board }
 type listInput struct {
 	Project  string    `json:"project"`
 	Status   db.Status `json:"status"`
+	Label    string    `json:"label"`
 	Assignee string    `json:"assignee"`
+	Query    string    `json:"q"`
 	Inbox    bool      `json:"inbox"`
 	Limit    *int      `json:"limit"`
+	Offset   *int      `json:"offset"`
 }
 
 var (
@@ -133,9 +137,12 @@ var (
 var listSchema = object(nil, properties{
 	"project":  projectSlug,
 	"status":   oneOf("", "open", "in_progress", "blocked", "review", "closed"),
+	"label":    text("Exact label name"),
 	"assignee": oneOf("", "user", "agent"),
+	"q":        text("Text to search in title or body"),
 	"inbox":    {Type: "boolean", Description: "Only issues waiting on an agent"},
 	"limit":    {Type: "integer", Description: "1-100, default 20"},
+	"offset":   {Type: "integer", Description: "Number of issues to skip for pagination (0 or more)"},
 })
 
 func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
@@ -150,8 +157,24 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 		}
 		limit = min(*in.Limit, maxListLimit)
 	}
+	offset := 0
+	if in.Offset != nil {
+		if *in.Offset < 0 {
+			return "", invalid("The offset can't be negative.")
+		}
+		offset = *in.Offset
+	}
 	// One extra shows whether there are more.
-	issues, err := t.b.Issues(ctx, board.IssueFilter{Project: in.Project, Status: in.Status, Assignee: assignee, Inbox: in.Inbox, Limit: limit + 1})
+	issues, err := t.b.Issues(ctx, board.IssueFilter{
+		Project:  in.Project,
+		Status:   in.Status,
+		Label:    in.Label,
+		Assignee: assignee,
+		Query:    in.Query,
+		Inbox:    in.Inbox,
+		Limit:    limit + 1,
+		Offset:   offset,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -247,6 +270,43 @@ func (t tools) createIssue(ctx context.Context, in createInput) (string, error) 
 		return "", err
 	}
 	return fmt.Sprintf("Created #%d [%s] [proj:%s]", d.Number, d.Status, d.ProjectSlug), nil
+}
+
+type updateIssueInput struct {
+	Project      string  `json:"project"`
+	Number       int64   `json:"number"`
+	Title        *string `json:"title"`
+	Body         *string `json:"body"`
+	RepoRef      *string `json:"repo_ref"`
+	ExpectedBody *string `json:"expected_body"`
+	AgentName    string  `json:"agent_name"`
+}
+
+var updateIssueSchema = object([]string{"project", "number"}, properties{
+	"project":       projectSlug,
+	"number":        issueNumber,
+	"title":         text("New title"),
+	"body":          text("New Markdown description"),
+	"repo_ref":      text("Branch or commit, such as engine@feat/mixer"),
+	"expected_body": text("Optional current body; fails with conflict if it changed"),
+	"agent_name":    agentName,
+})
+
+func (t tools) updateIssue(ctx context.Context, in updateIssueInput) (string, error) {
+	if in.Number < 1 {
+		return "", invalid("The issue number must be a positive whole number.")
+	}
+	d, err := t.b.AgentUpdateIssue(ctx, in.Project, in.Number, board.AgentIssueEdit{
+		AgentName:    in.AgentName,
+		Title:        in.Title,
+		Body:         in.Body,
+		RepoRef:      in.RepoRef,
+		ExpectedBody: in.ExpectedBody,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Updated #%d [%s] [proj:%s]", d.Number, d.Status, d.ProjectSlug), nil
 }
 
 type reviewInput struct {

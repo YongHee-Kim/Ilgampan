@@ -237,6 +237,18 @@
         return;
       }
     }
+    if (bridge && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        history.back();
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        history.forward();
+        return;
+      }
+    }
     if (route.name === "issues" || !isPageKey(event, "/")) return;
     event.preventDefault();
     focusSearch = true;
@@ -272,9 +284,25 @@
       bridge.postMessage(`open-external:${url.href}`);
     }
   }
+  function onWindowMouseUp(event: MouseEvent) {
+    if (!standalone) return;
+    if (event.button === 3) {
+      event.preventDefault();
+      history.back();
+    } else if (event.button === 4) {
+      event.preventDefault();
+      history.forward();
+    }
+  }
 </script>
 
-<svelte:window ondragover={onStrayDrag} ondrop={onStrayDrag} onkeydown={onGlobalKey} onclick={onWindowClick} />
+<svelte:window
+  ondragover={onStrayDrag}
+  ondrop={onStrayDrag}
+  onkeydown={onGlobalKey}
+  onclick={onWindowClick}
+  onmouseup={onWindowMouseUp}
+/>
 
 <svelte:head><title>{title}</title></svelte:head>
 

@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  BackupStatus,
   BoardEvent,
   Comment,
   CommentEdit,
@@ -95,7 +96,7 @@ export const getSettings = (signal?: AbortSignal) => request<GlobalSettings>("GE
 
 export const updateSettings = (data_dir: string) => request<GlobalSettings>("PATCH", "/api/settings", { data_dir });
 
-export const openSettingsPath = (target: "data" | "db" | "media" | "source" | "dest") =>
+export const openSettingsPath = (target: "data" | "db" | "media" | "source" | "dest" | "backup" | "last_backup") =>
   request<void>("POST", "/api/settings/open", { target });
 
 export const pickDataFolder = () => request<{ path: string; cancelled: boolean }>("POST", "/api/settings/pick-folder");
@@ -104,6 +105,19 @@ export const startDataMigration = (input: { data_dir?: string; reset?: boolean }
   request<MigrationStatus>("POST", "/api/settings/migrate", input);
 
 export const getDataMigration = () => request<MigrationStatus>("GET", "/api/settings/migrate");
+
+export const updateBackupSettings = (input: {
+  backup_dir?: string;
+  auto_backup?: boolean;
+  backup_retention?: number;
+}) => request<GlobalSettings>("PATCH", "/api/settings/backup", input);
+
+export const startBackupNow = (backup_dir?: string) =>
+  request<BackupStatus>("POST", "/api/settings/backup/run", backup_dir ? { backup_dir } : {});
+
+export const getBackupStatus = () => request<BackupStatus>("GET", "/api/settings/backup/status");
+
+export const openLocalFile = (path: string) => request<void>("POST", "/api/open-local-file", { path });
 
 // Labels
 
@@ -212,7 +226,7 @@ async function checkSizes(files: readonly File[], signal?: AbortSignal): Promise
 }
 
 /** The largest file that the board takes, or undefined if it can't say. */
-async function fileLimit(signal?: AbortSignal): Promise<number | undefined> {
+export async function fileLimit(signal?: AbortSignal): Promise<number | undefined> {
   try {
     const health = await request<Health | undefined>("GET", "/api/health", undefined, signal);
     const limit = health?.max_file_bytes;

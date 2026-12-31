@@ -30,8 +30,10 @@ const ALLOWED_ATTR = ["href", "src", "alt", "title", "start", "align", "type", "
 const WEB_LINK = /^https?:\/\/[^/\\]/i;
 const MAIL_LINK = /^mailto:/i;
 const BOARD_LINK = /^#\/issues(?:[/?]|$)/;
+const LOCAL_LINK = /^local:\/\/\/[a-zA-Z]:\//;
 const OWN_MEDIA = /^\/api\/media\/[1-9]\d*$/;
-const isLink = (href: string) => WEB_LINK.test(href) || MAIL_LINK.test(href) || BOARD_LINK.test(href);
+const isLink = (href: string) =>
+  WEB_LINK.test(href) || MAIL_LINK.test(href) || BOARD_LINK.test(href) || LOCAL_LINK.test(href);
 
 /** #42 as a word of its own. Not C#4, #fff, #42.5 or a colour such as #112233. */
 const ISSUE_REF = /(?<=^|[\s([{,;:"'/–—-])#([1-9]\d{0,4})(?![\w#]|[.,-]\d|-\w)/g;
@@ -102,6 +104,7 @@ export function sanitize(html: string, task?: MarkdownOptions["task"]): Document
     ALLOWED_URI_REGEXP: /^(?:https?:\/\/|mailto:|#\/issues|\/api\/media\/)/i,
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|local):|\/|#)/i,
     ALLOWED_NAMESPACES: ["http://www.w3.org/1999/xhtml"],
     RETURN_DOM_FRAGMENT: true,
   });
@@ -119,7 +122,7 @@ export function sanitize(html: string, task?: MarkdownOptions["task"]): Document
 function checkLink(link: HTMLAnchorElement) {
   const href = link.getAttribute("href") ?? "";
   if (!isLink(href)) return link.replaceWith(...link.childNodes);
-  if (BOARD_LINK.test(href)) return;
+  if (BOARD_LINK.test(href) || LOCAL_LINK.test(href)) return;
   link.rel = "noopener noreferrer";
   if (WEB_LINK.test(href)) link.target = "_blank";
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { ApiError, openLocalFile } from "../lib/api";
   import { renderMarkdown } from "../lib/markdown";
   import { playback } from "../lib/playback.svelte";
   import { getRef, loadRefs } from "../lib/refs.svelte";
@@ -175,6 +176,32 @@
 
     const fragment = renderMarkdown(body, { projectSlug: slug, timestamp, copy, task: withTasks ? task : undefined });
     if (localMap?.size) replaceLocalImages(fragment, localMap);
+
+    // Style direct local-file links distinctly from board-hosted media links.
+    for (const link of fragment.querySelectorAll<HTMLAnchorElement>('a[href^="local:///"]')) {
+      const rawHref = link.getAttribute("href") ?? "";
+      const decoded = decodeURIComponent(rawHref.slice("local:///".length)).replaceAll("/", "\\");
+      const label = link.textContent?.trim() || decoded;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "md-local-file";
+      btn.title = `Local file (not copied to Ilgampan): ${decoded}`;
+      const tag = document.createElement("span");
+      tag.className = "md-local-tag";
+      tag.textContent = "Local file";
+      const name = document.createElement("span");
+      name.className = "md-local-name";
+      name.textContent = label;
+      btn.append(tag, name);
+      btn.addEventListener("click", async () => {
+        try {
+          await openLocalFile(decoded);
+        } catch (err) {
+          showToast(err instanceof ApiError ? err.message : "Could not open local file.", { tone: "error" });
+        }
+      });
+      link.replaceWith(btn);
+    }
 
     // Give each interactive checkbox an accessible label derived from its task item text.
     if (withTasks) {
@@ -498,6 +525,38 @@
         text-overflow: ellipsis;
         white-space: nowrap;
         font-size: 0.75rem;
+      }
+
+      .md-local-file {
+        display: inline-flex;
+        max-width: 100%;
+        align-items: center;
+        gap: 0.35rem;
+        border: 1px dashed var(--color-status-review);
+        border-radius: 5px;
+        background: var(--color-status-review-soft);
+        padding: 0.05rem 0.45rem;
+        color: var(--color-ink);
+        font-size: 0.85em;
+        vertical-align: baseline;
+      }
+      .md-local-file:hover {
+        text-decoration: underline;
+      }
+      .md-local-tag {
+        border-radius: 3px;
+        background: var(--color-status-review);
+        padding: 0 0.3rem;
+        color: var(--color-on-solid);
+        font-size: 0.7rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .md-local-name {
+        font-family: var(--font-mono);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     }
   }

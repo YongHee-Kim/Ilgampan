@@ -297,7 +297,23 @@ export interface GlobalSettings {
   media_dir: string;
   overridden_by_flag: boolean;
   restart_required: boolean;
+  backup_dir: string;
+  auto_backup: boolean;
+  backup_retention: number;
+  last_backup_at: string;
+  last_backup_path: string;
   stats: StorageStats;
+}
+
+export interface BackupStatus {
+  state: "idle" | "running" | "done" | "error";
+  dest_dir: string;
+  total_files: number;
+  copied_files: number;
+  total_bytes: number;
+  copied_bytes: number;
+  current_file: string;
+  error?: string;
 }
 
 export interface MigrationStatus {

@@ -45,6 +45,7 @@
 
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { fileLimit } from "../lib/api";
   import { swapped } from "../lib/drafts.svelte";
   import { picturesIn } from "../lib/markdown";
   import { playback } from "../lib/playback.svelte";
@@ -192,14 +193,67 @@
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   }
 
-  function ondrop(event: DragEvent) {
+  let pendingOversizeAt: number | null = null;
+
+  function toLocalMarkdownLink(osPath: string): string {
+    const normalized = osPath.replaceAll("\\", "/");
+    const name = normalized.split("/").pop() || osPath;
+    const encoded = encodeURI(normalized).replaceAll("(", "%28").replaceAll(")", "%29");
+    return `[${name.replaceAll("[", "\\[").replaceAll("]", "\\]")}](local:///${encoded})`;
+  }
+
+  $effect(() => {
+    function onOversizePaths(event: Event) {
+      if (pendingOversizeAt === null) return;
+      const at = pendingOversizeAt;
+      pendingOversizeAt = null;
+      const paths = (event as CustomEvent<string[]>).detail;
+      if (!Array.isArray(paths) || !paths.length) return;
+      const links = paths.map(toLocalMarkdownLink).join("\n");
+      (preview ? applyQuietly : applyEdit)(textarea, insertEdit(selected(), at, links));
+      showToast(
+        paths.length === 1
+          ? "Oversize file linked locally (not copied to Ilgampan data folder)."
+          : `${paths.length} oversize files linked locally (not copied to Ilgampan data folder).`,
+      );
+    }
+    window.addEventListener("ilgampan:oversize-paths", onOversizePaths);
+    return () => window.removeEventListener("ilgampan:oversize-paths", onOversizePaths);
+  });
+
+  async function ondrop(event: DragEvent) {
     dragDepth = 0;
     if (!hasFiles(event)) return;
     event.preventDefault(); // Otherwise the browser would leave the page to show the file.
     event.stopPropagation();
     if (!uploads) return refuse();
     const place = document.caretPositionFromPoint?.(event.clientX, event.clientY);
-    addFiles(event.dataTransfer!.files, place?.offsetNode === textarea ? place.offset : textarea.selectionEnd);
+    const at = place?.offsetNode === textarea ? place.offset : textarea.selectionEnd;
+    const dropped = Array.from(event.dataTransfer!.files);
+
+    const wv = (
+      window as {
+        chrome?: { webview?: { postMessageWithAdditionalObjects?: (msg: string, objs: unknown[]) => void } };
+      }
+    ).chrome?.webview;
+    if (wv?.postMessageWithAdditionalObjects) {
+      const limit = await fileLimit();
+      if (limit !== undefined) {
+        const normal: File[] = [];
+        const oversize: File[] = [];
+        for (const f of dropped) {
+          if (f.size > limit) oversize.push(f);
+          else normal.push(f);
+        }
+        if (oversize.length) {
+          if (normal.length) addFiles(normal, at);
+          pendingOversizeAt = at;
+          wv.postMessageWithAdditionalObjects("file:drop:0:0", oversize);
+          return;
+        }
+      }
+    }
+    addFiles(dropped, at);
   }
 
   // Keys

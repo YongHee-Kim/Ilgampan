@@ -395,7 +395,7 @@ func TestErrors(t *testing.T) {
 		want string
 	}{
 		// Parameters
-		{"list_issues", args{"projct": "audio"}, `Unknown parameter "projct". Use: assignee, inbox, limit, project, status.`},
+		{"list_issues", args{"projct": "audio"}, `Unknown parameter "projct". Use: assignee, inbox, label, limit, offset, project, q, status.`},
 		{"get_issue", args{"issue_id": 1}, `Unknown parameter "issue_id". Use: number, project, since_comment.`},
 		{"get_issue", args{}, `The parameter "project" is required.`},
 		{"get_issue", args{"project": "audio"}, `The parameter "number" is required.`},
@@ -418,7 +418,7 @@ func TestErrors(t *testing.T) {
 		{"post_review", files(args{"path": ok}, args{"set": "a"}), `The parameter "attachments[1].path" is required.`},
 		{"post_review", args{"project": "audio", "number": 1, "summary": "x", "checklist": []any{"One sound"}}, `The parameter "checklist[0]" must be an object.`},
 		// Rules
-		{"list_issues", args{"status": "done"}, `The status must be open, in_progress, review or closed.`},
+		{"list_issues", args{"status": "done"}, `The status must be open, in_progress, blocked, review or closed.`},
 		{"list_issues", args{"assignee": "human"}, `The assignee must be user or agent.`},
 		{"list_issues", args{"project": "nope"}, `There is no such project. Use one of: audio, core.`},
 		{"create_issue", args{"project": "nope", "title": "x"}, `There is no such project. Use one of: audio, core.`},
@@ -640,7 +640,7 @@ func TestToolList(t *testing.T) {
 		t.Error("the tool list has an output schema")
 	}
 	inputs := map[string]any{"list_issues": listInput{}, "get_issue": getInput{}, "create_issue": createInput{},
-		"post_review": reviewInput{}, "reply_issue": replyInput{}, "manage_labels": labelInput{}}
+		"update_issue": updateIssueInput{}, "post_review": reviewInput{}, "reply_issue": replyInput{}, "manage_labels": labelInput{}}
 	if len(list.Tools) != len(inputs) {
 		t.Errorf("%d tools", len(list.Tools))
 	}
@@ -1006,4 +1006,91 @@ func TestManageLabels(t *testing.T) {
 		`There is no such project. Use one of: audio.`)
 	e.wantError("manage_labels", args{"project": "audio", "action": "delete", "name": "audio-dsp"},
 		`This project has no label "audio-dsp". Use: bug, documentation, duplicate, enhancement, invalid, mixer, question, wontfix.`)
+}
+
+func TestListSearchLabelOffset(t *testing.T) {
+	e := newEnv(t)
+	e.want("create_issue", args{"project": "audio", "title": "Piano attack", "body": "Crisp transient", "labels": []string{"bug"}}, "Created #1 [open] [proj:audio]")
+	e.tick()
+	e.want("create_issue", args{"project": "audio", "title": "Reverb tail", "body": "Hall preset", "labels": []string{"enhancement"}}, "Created #2 [open] [proj:audio]")
+	e.tick()
+	e.want("create_issue", args{"project": "audio", "title": "Piano sustain", "body": "Long pedal", "labels": []string{"bug", "enhancement"}}, "Created #3 [open] [proj:audio]")
+
+	// Search by q matches title or body.
+	e.want("list_issues", args{"q": "Piano"}, strings.Join([]string{
+		"#3 [open] [proj:audio] Piano sustain [bug,enhancement]",
+		"#1 [open] [proj:audio] Piano attack [bug]",
+	}, "\n"))
+	e.want("list_issues", args{"q": "Hall"}, "#2 [open] [proj:audio] Reverb tail [enhancement]")
+
+	// Filter by label.
+	e.want("list_issues", args{"label": "bug"}, strings.Join([]string{
+		"#3 [open] [proj:audio] Piano sustain [bug,enhancement]",
+		"#1 [open] [proj:audio] Piano attack [bug]",
+	}, "\n"))
+	e.want("list_issues", args{"label": "enhancement", "q": "Piano"}, "#3 [open] [proj:audio] Piano sustain [bug,enhancement]")
+
+	// Offset pagination.
+	e.want("list_issues", args{"limit": 1, "offset": 1}, "#2 [open] [proj:audio] Reverb tail [enhancement]\nMore exist. Raise limit (max 100) or filter.")
+	e.want("list_issues", args{"limit": 1, "offset": 2}, "#1 [open] [proj:audio] Piano attack [bug]")
+	e.want("list_issues", args{"offset": 5}, "No issues.")
+	e.wantError("list_issues", args{"offset": -1}, "The offset can't be negative.")
+}
+
+func TestUpdateIssue(t *testing.T) {
+	e := newEnv(t)
+	e.want("create_issue", args{"project": "audio", "title": "Draft plan", "body": "Initial body", "repo_ref": "main"}, "Created #1 [open] [proj:audio]")
+
+	// Agent can update its own issue's title, body, and repo_ref.
+	e.want("update_issue", args{
+		"project": "audio", "number": 1,
+		"title": "Updated plan", "body": "Refined body", "repo_ref": "feat/plan",
+		"expected_body": "Initial body",
+	}, "Updated #1 [open] [proj:audio]")
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio] [repo:feat/plan]\nTitle: Updated plan\nBody: Refined body")
+
+	// Stale expected_body is rejected.
+	e.wantError("update_issue", args{
+		"project": "audio", "number": 1, "body": "Conflict", "expected_body": "Initial body",
+	}, "The description has changed since you read it. Look at the new one before you change it.")
+
+	// Human-authored issues cannot be edited by an agent.
+	if _, err := e.b.CreateIssue(t.Context(), board.NewIssue{ProjectID: e.audio.ID, Title: "Human issue", Body: "Hands off"}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantError("update_issue", args{
+		"project": "audio", "number": 2, "title": "Hijacked",
+	}, "Only agent-created issues can be edited by an agent.")
+}
+
+func TestAgentInboxAndSelfClose(t *testing.T) {
+	e := newEnv(t)
+
+	// Agent-created open issue assigned to agent appears in the inbox (#44).
+	e.want("create_issue", args{"project": "audio", "title": "Self-assigned task", "assignee": "agent"}, "Created #1 [open] [proj:audio]")
+	e.want("list_issues", args{"inbox": true}, "#1 [open] →agent [proj:audio] Self-assigned task")
+
+	// Unassigned or user-assigned agent-created issues do NOT appear in the inbox.
+	e.want("create_issue", args{"project": "audio", "title": "For human", "assignee": "user"}, "Created #2 [open] [proj:audio]")
+	e.want("list_issues", args{"inbox": true}, "#1 [open] →agent [proj:audio] Self-assigned task")
+
+	// Claiming #1 removes it from the inbox.
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Claiming", "status": "in_progress"}, "Replied c1 to #1 [proj:audio] [in_progress]")
+	e.want("list_issues", args{"inbox": true}, "No issues.")
+
+	// Agent can close an agent-created issue that has never been in review (#45).
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "status": "closed"}, "Replied c2 to #1 [proj:audio] [closed]")
+
+	// Once an agent-created issue enters review (even after a red verdict), the agent cannot self-close without an amber verdict.
+	e.want("post_review", args{"project": "audio", "number": 2, "summary": "Please check"}, "Posted review c3 on #2 [proj:audio] [review]")
+	e.verdict(2, board.NewVerdict{ReviewID: 3, Verdict: db.VerdictRed, Body: "Needs changes"})
+	e.wantError("reply_issue", args{"project": "audio", "number": 2, "body": "Closing", "status": "closed"},
+		"Only the user can close this issue. An agent may close one only after an amber verdict on its latest review, or if an agent created it and it has never been in review.")
+
+	// Human-created issues still cannot be closed by an agent without an amber verdict.
+	if _, err := e.b.CreateIssue(t.Context(), board.NewIssue{ProjectID: e.audio.ID, Title: "Human task"}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantError("reply_issue", args{"project": "audio", "number": 3, "body": "Closing", "status": "closed"},
+		"Only the user can close this issue. An agent may close one only after an amber verdict on its latest review, or if an agent created it and it has never been in review.")
 }

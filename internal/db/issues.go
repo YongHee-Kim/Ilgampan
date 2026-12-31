@@ -16,9 +16,12 @@ import (
 //     the user: the latest comment or, without comments, the issue itself unless
 //     it is closed.
 //   - The user handed it over, and it isn't closed.
+//   - An agent created it open and assigned it to an agent, and nobody has
+//     commented yet (orchestrator -> worker handoff).
 const inInbox = `(COALESCE(last.verdict, '') <> ''
 	OR i.assignee <> 'human' AND COALESCE(last.author = 'human', i.author = 'human' AND i.status <> 'closed')
-	OR i.handed_over = 1 AND i.status <> 'closed')`
+	OR i.handed_over = 1 AND i.status <> 'closed'
+	OR i.author = 'agent' AND i.assignee = 'agent' AND i.status = 'open' AND last.id IS NULL)`
 
 const fromIssues = `
 	FROM issues i
@@ -86,6 +89,12 @@ func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary,
 	if f.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, f.Limit)
+	} else if f.Offset > 0 {
+		query += ` LIMIT -1`
+	}
+	if f.Offset > 0 {
+		query += ` OFFSET ?`
+		args = append(args, f.Offset)
 	}
 
 	rows, err := r.q.QueryContext(ctx, query, args...)

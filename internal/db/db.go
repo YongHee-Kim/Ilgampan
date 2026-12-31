@@ -122,6 +122,19 @@ func (d *DB) View(ctx context.Context, fn func(*Reader) error) error {
 	return fn(&Reader{q: tx})
 }
 
+// BackupTo writes a consistent standalone snapshot of the live database to
+// destPath using SQLite's VACUUM INTO (safe while the board is running).
+func (d *DB) BackupTo(ctx context.Context, destPath string) error {
+	abs, err := filepath.Abs(destPath)
+	if err != nil {
+		return fmt.Errorf("resolve backup path: %w", err)
+	}
+	if _, err := d.pool.ExecContext(ctx, "VACUUM INTO ?", abs); err != nil {
+		return fmt.Errorf("vacuum into %s: %w", abs, err)
+	}
+	return nil
+}
+
 // atomic runs fn in the current transaction, or in a new one if there is none.
 func (w *Writer) atomic(ctx context.Context, fn func(*Writer) error) error {
 	if w.pool == nil {

@@ -101,8 +101,8 @@ func TestHandOverOfAClosedIssue(t *testing.T) {
 	e.step(id, db.StatusClosed, "agent")
 }
 
-// Only the user hands issues over. An agent that assigns one to an agent keeps it
-// out of the inbox, or every agent would find its own work there.
+// An agent-created open issue assigned to an agent starts in the inbox until
+// an agent replies to it (#44).
 func TestAgentsAssign(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -110,7 +110,7 @@ func TestAgentsAssign(t *testing.T) {
 	if a := e.get(id).Assignee; a != db.AssigneeAgent {
 		t.Errorf("assigned to %q", a)
 	}
-	e.step(id, db.StatusOpen, "")
+	e.step(id, db.StatusOpen, "agent")
 	reply := func(r AgentReply) Posted {
 		t.Helper()
 		r.Body, r.AgentName = "x", "claude"
