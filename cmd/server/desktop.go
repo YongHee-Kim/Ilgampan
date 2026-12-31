@@ -4,18 +4,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
-	"time"
 
+	wintoast "git.sr.ht/~jackmordaunt/go-toast/v2/wintoast"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+	"golang.org/x/sys/windows/registry"
 
 	"ilgampan/internal/board"
 	"ilgampan/internal/db"
@@ -29,14 +32,20 @@ func runDesktop(opts options, dataDir string) error {
 	var mainWin atomic.Pointer[application.WebviewWindow]
 	var quitting atomic.Bool
 
-	showMain := func() {
-		if win := mainWin.Load(); win != nil {
-			showWindow(win)
+	showAndNavigate := func(hash string) {
+		win := mainWin.Load()
+		if win == nil {
+			return
 		}
+		application.InvokeAsync(func() {
+			showWindow(win)
+			if hash != "" {
+				win.ExecJS(fmt.Sprintf("window.location.hash = %q", hash))
+			}
+		})
 	}
 
 	icon := appIconPNG()
-	notifier := notifications.New()
 
 	// Create the Wails application before opening the port or data folder.
 	// If another copy for the same data folder is already running, Wails
@@ -47,17 +56,14 @@ func runDesktop(opts options, dataDir string) error {
 		Description: "Local AI review board",
 		Icon:        icon,
 		LogLevel:    slog.LevelError,
-		Services: []application.Service{
-			application.NewService(notifier),
-		},
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: true,
 			WebviewUserDataPath:           filepath.Join(dataDir, "webview"),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: singleInstanceID(dataDir),
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				showMain()
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				showAndNavigate(hashFromArgs(data.Args))
 			},
 		},
 		RawMessageHandler: func(_ application.Window, message string, origin *application.OriginInfo) {
@@ -124,11 +130,20 @@ func runDesktop(opts options, dataDir string) error {
 	log.Printf("Data folder:  %s", dataDir)
 	log.Printf("Upload limit: %d MB per file", opts.maxUploadMB)
 
+	if err := setupDesktopNotifications(icon); err != nil {
+		log.Printf("Desktop notifications setup: %v", err)
+	}
+
 	serverCtx, stopServer := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)
 	go func() {
 		serverDone <- serve(serverCtx, ln, handler, hub)
 	}()
+
+	initialURL := boardURL
+	if hash := parseOpenHash(opts.open); hash != "" {
+		initialURL = boardURL + "/" + hash
+	}
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:              "Review board",
@@ -136,7 +151,7 @@ func runDesktop(opts options, dataDir string) error {
 		Height:             860,
 		MinWidth:           720,
 		MinHeight:          500,
-		URL:                boardURL,
+		URL:                initialURL,
 		EnableFileDrop:     true,
 		ZoomControlEnabled: true,
 	})
@@ -175,21 +190,7 @@ func runDesktop(opts options, dataDir string) error {
 		showWindow(win)
 	})
 
-	notifier.OnNotificationResponse(func(result notifications.NotificationResult) {
-		if result.Error != nil {
-			log.Printf("Notification response error: %v", result.Error)
-			return
-		}
-		hash, _ := result.Response.UserInfo["hash"].(string)
-		application.InvokeAsync(func() {
-			showWindow(win)
-			if hash != "" {
-				win.ExecJS(fmt.Sprintf("window.location.hash = %q", hash))
-			}
-		})
-	})
-
-	go watchReviews(serverCtx, hub, b, notifier.SendNotification)
+	go watchReviews(serverCtx, hub, b, sendReviewToast)
 
 	runErr := app.Run()
 	stopServer()
@@ -239,11 +240,92 @@ func singleInstanceID(dataDir string) string {
 	return "ilgampan-" + hex.EncodeToString(sum[:8])
 }
 
-type sendNotificationFunc func(notifications.NotificationOptions) error
+var issueHashPattern = regexp.MustCompile(`^issues/([a-z0-9-]{1,40})/([1-9]\d*)$`)
+
+// parseOpenHash converts a custom protocol URI (ilgampan://issues/slug/42)
+// into a safe in-app hash (#/issues/slug/42). Returns "" if invalid.
+func parseOpenHash(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "ilgampan://") {
+		rest := strings.Trim(raw[len("ilgampan://"):], "/")
+		if issueHashPattern.MatchString(rest) {
+			return "#/" + rest
+		}
+	}
+	return ""
+}
+
+func hashFromArgs(args []string) string {
+	for _, a := range args {
+		if h := parseOpenHash(a); h != "" {
+			return h
+		}
+	}
+	return ""
+}
+
+// setupDesktopNotifications registers the per-user ilgampan:// URI protocol so
+// clicking a Windows toast notification launches Ilgampan.exe --open <uri>,
+// which hands off to the running window via SingleInstance.
+func setupDesktopNotifications(icon []byte) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := registerProtocolHandler(exe); err != nil {
+		return err
+	}
+	iconPath := ""
+	if dir, err := defaultDataDir(); err == nil {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			p := filepath.Join(dir, "icon.png")
+			if err := os.WriteFile(p, icon, 0o644); err == nil {
+				iconPath = p
+			}
+		}
+	}
+	return wintoast.SetAppData(wintoast.AppData{
+		AppID:         "Ilgampan",
+		IconPath:      iconPath,
+		ActivationExe: exe,
+	})
+}
+
+func registerProtocolHandler(exePath string) error {
+	root, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\ilgampan`, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.SetStringValue("", "URL:Ilgampan Protocol"); err != nil {
+		return err
+	}
+	if err := root.SetStringValue("URL Protocol", ""); err != nil {
+		return err
+	}
+
+	cmdKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\ilgampan\shell\open\command`, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer cmdKey.Close()
+	return cmdKey.SetStringValue("", fmt.Sprintf(`"%s" --open "%%1"`, exePath))
+}
+
+type reviewNotice struct {
+	Title     string
+	Body      string
+	LaunchURI string
+}
+
+type sendReviewNoticeFunc func(reviewNotice) error
 
 // watchReviews listens for agent review requests and raises a Windows toast
 // notification for each one.
-func watchReviews(ctx context.Context, hub *events.Hub, b *board.Board, send sendNotificationFunc) {
+func watchReviews(ctx context.Context, hub *events.Hub, b *board.Board, send sendReviewNoticeFunc) {
 	sub := hub.Subscribe()
 	defer sub.Close()
 	for {
@@ -257,26 +339,62 @@ func watchReviews(ctx context.Context, hub *events.Hub, b *board.Board, send sen
 			if ev.Name != events.CommentCreated || ev.Kind != string(db.KindReviewRequest) {
 				continue
 			}
-			opts := reviewNotification(ctx, b, ev)
-			if err := send(opts); err != nil {
+			notice := buildReviewNotice(ctx, b, ev)
+			if err := send(notice); err != nil {
 				log.Printf("Sending review notification: %v", err)
 			}
 		}
 	}
 }
 
-func reviewNotification(ctx context.Context, b *board.Board, ev events.Event) notifications.NotificationOptions {
+func buildReviewNotice(ctx context.Context, b *board.Board, ev events.Event) reviewNotice {
 	title := fmt.Sprintf("Review requested · %s #%d", ev.ProjectSlug, ev.IssueNumber)
 	body := "An agent posted work for your review."
 	if detail, err := b.Issue(ctx, ev.IssueID, board.CommentRange{Latest: 1}); err == nil && detail.Title != "" {
 		body = detail.Title
 	}
-	return notifications.NotificationOptions{
-		ID:    fmt.Sprintf("review-%d-%d", ev.IssueID, time.Now().UnixNano()),
-		Title: title,
-		Body:  body,
-		Data: map[string]any{
-			"hash": fmt.Sprintf("#/issues/%s/%d", ev.ProjectSlug, ev.IssueNumber),
+	return reviewNotice{
+		Title:     title,
+		Body:      body,
+		LaunchURI: fmt.Sprintf("ilgampan://issues/%s/%d", ev.ProjectSlug, ev.IssueNumber),
+	}
+}
+
+func sendReviewToast(n reviewNotice) error {
+	doc := buildReviewToastXML(n)
+	return wintoast.Push("Ilgampan", doc)
+}
+
+func buildReviewToastXML(n reviewNotice) string {
+	type toastText struct {
+		Text string `xml:",chardata"`
+	}
+	type toastBinding struct {
+		Template string      `xml:"template,attr"`
+		Text     []toastText `xml:"text"`
+	}
+	type toastVisual struct {
+		Binding toastBinding `xml:"binding"`
+	}
+	type toastDoc struct {
+		XMLName        xml.Name    `xml:"toast"`
+		ActivationType string      `xml:"activationType,attr"`
+		Launch         string      `xml:"launch,attr"`
+		Visual         toastVisual `xml:"visual"`
+	}
+	t := toastDoc{
+		ActivationType: "protocol",
+		Launch:         n.LaunchURI,
+		Visual: toastVisual{
+			Binding: toastBinding{
+				Template: "ToastGeneric",
+				Text: []toastText{
+					{Text: n.Title},
+					{Text: n.Body},
+				},
+			},
 		},
 	}
+	raw, _ := xml.Marshal(t)
+	return string(raw)
 }

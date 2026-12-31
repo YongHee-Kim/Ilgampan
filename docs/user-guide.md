@@ -41,7 +41,7 @@ First create a project on the page: agents can't create projects. In prompts, us
 Then add the board to each agent as an HTTP MCP server, with the address `http://127.0.0.1:48080/mcp`. In Claude Code, this makes it available in all your projects:
 
 ```powershell
-claude mcp add --transport http --scope user board http://127.0.0.1:48080/mcp
+claude mcp add --transport http --scope user Ilgampan http://127.0.0.1:48080/mcp
 ```
 
 The board must be running when an agent uses it. No separate skill installation is needed—the board sends its own usage instructions automatically over MCP, so short prompts are enough:

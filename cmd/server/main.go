@@ -48,6 +48,7 @@ type options struct {
 	data        string // Empty means the folder beside the executable.
 	maxUploadMB int64
 	noWindow    bool
+	open        string // Optional ilgampan:// URI to open in the window.
 }
 
 func parseFlags(args []string) (options, error) {
@@ -65,6 +66,7 @@ func parseFlags(args []string) (options, error) {
 	flags.StringVar(&o.data, "data", "", `full path of the data folder (default: %LOCALAPPDATA%\Ilgampan)`)
 	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
 	flags.BoolVar(&o.noWindow, "no-window", false, "run without opening a window")
+	flags.StringVar(&o.open, "open", "", "open a board link (e.g. ilgampan://issues/slug/1)")
 	if err := flags.Parse(filtered); err != nil {
 		return o, err
 	}

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
-
 	"ilgampan/internal/board"
 	"ilgampan/internal/db"
 	"ilgampan/internal/events"
@@ -134,13 +132,13 @@ func TestWatchReviewsNotifiesOnlyOnReviewRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := make(chan notifications.NotificationOptions, 4)
+	got := make(chan reviewNotice, 4)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchReviews(ctx, hub, b, func(opts notifications.NotificationOptions) error {
-			got <- opts
+		watchReviews(ctx, hub, b, func(n reviewNotice) error {
+			got <- n
 			return nil
 		})
 	}()
@@ -171,8 +169,11 @@ func TestWatchReviewsNotifiesOnlyOnReviewRequest(t *testing.T) {
 		if n.Body != "Piano attack brightness" {
 			t.Errorf("body = %q, want issue title", n.Body)
 		}
-		if n.Data["hash"] != "#/issues/akbo/1" {
-			t.Errorf("hash = %v, want #/issues/akbo/1", n.Data["hash"])
+		if n.LaunchURI != "ilgampan://issues/akbo/1" {
+			t.Errorf("launch = %q, want ilgampan://issues/akbo/1", n.LaunchURI)
+		}
+		if gotHash := parseOpenHash(n.LaunchURI); gotHash != "#/issues/akbo/1" {
+			t.Errorf("parseOpenHash = %q, want #/issues/akbo/1", gotHash)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for review notification")
