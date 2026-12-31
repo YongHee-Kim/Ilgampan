@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { issuesHref, projectSettingsHref, type Route } from "../lib/router.svelte";
+  import { globalSettingsHref, issuesHref, type Route } from "../lib/router.svelte";
   import type { Project } from "../lib/types";
   import { linkButtonClass } from "./IssueListShared";
   import KeyboardHelp from "./KeyboardHelp.svelte";
@@ -20,7 +20,6 @@
 
   const filter = $derived(route.name === "issues" ? route.filter : null);
   const inReview = $derived(projects.reduce((sum, p) => sum + p.counts.review, 0));
-  const settingsId = $derived(route.name === "project_settings" ? route.projectId : undefined);
 
   $effect(() => {
     void route;
@@ -68,18 +67,11 @@
     <h2 class="mt-4 mb-0.5 px-2 text-xs font-semibold text-muted">Projects</h2>
     {#each projects as project (project.id)}
       {const active = $derived(filter?.project_id === project.id)}
-      {const unfinished = $derived(project.counts.open + project.counts.in_progress + project.counts.review)}
+      {const unfinished = $derived(project.counts.open + project.counts.in_progress + project.counts.blocked + project.counts.review)}
       <a class={linkClass(active)} href={issuesHref({ project_id: project.id })} aria-current={current(active)}>
         <span class="min-w-0 truncate" title={project.name}>{project.name}</span>
         <span class="text-xs font-normal text-muted" title={`${unfinished} not closed`}>{unfinished}</span>
       </a>
-      {#if active || settingsId === project.id}
-        <a
-          class={[linkClass(settingsId === project.id), "ml-3 text-xs"]}
-          href={projectSettingsHref(project.id)}
-          aria-current={current(settingsId === project.id)}>Settings</a
-        >
-      {/if}
     {:else}
       <p class="px-2 text-muted">None yet.</p>
     {/each}
@@ -96,12 +88,17 @@
       <button class={[linkButtonClass, "mt-1 self-start px-2"]} onclick={() => (creating = true)}>New project</button>
     {/if}
 
-    <button
-      class="mt-4 self-start rounded-sm px-2 text-xs text-muted hover:text-ink hover:underline"
-      aria-haspopup="dialog"
-      aria-keyshortcuts="?"
-      onclick={() => (helping = true)}>Keyboard shortcuts</button
-    >
+    <div class="mt-4 flex flex-col gap-1 border-t border-line pt-3">
+      <a class={linkClass(route.name === "settings")} href={globalSettingsHref()} aria-current={current(route.name === "settings")}>
+        Board settings
+      </a>
+      <button
+        class="self-start rounded-sm px-2 py-1 text-xs text-muted hover:text-ink hover:underline"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="?"
+        onclick={() => (helping = true)}>Keyboard shortcuts</button
+      >
+    </div>
   </div>
 </nav>
 

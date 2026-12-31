@@ -111,7 +111,7 @@ it("keeps an open edit, a comment and unchanged files through a live update", as
   expect(seen.lists).toHaveLength(filesSeen + 1);
 });
 
-it("offers review as a status only during a review, and restores the status after an error", async () => {
+it("offers review as a status only when the issue has a review, and restores the status after an error", async () => {
   update.mockRejectedValue(new ApiError(500, "It failed."));
   const view = render(IssueDetail, { issue, onChanged: vi.fn() });
   const select = screen.getByLabelText<HTMLSelectElement>("Status");
@@ -120,9 +120,15 @@ it("offers review as a status only during a review, and restores the status afte
   await screen.findByText("It failed.");
   expect(select.value).toBe("review");
 
+  // An issue that has a review keeps "In review" available so the user can reopen it.
   store.updateIssue(id, { status: "open" });
   await view.rerender({ issue: fetched() });
   expect(select.value).toBe("open");
+  expect(within(select).queryByText("In review")).toBeTruthy();
+
+  // An issue without any review never offers "In review".
+  const fresh = store.createIssue({ project_id: issue.project_id, title: "No review yet" });
+  await view.rerender({ issue: store.getIssue(fresh.id)! });
   expect(within(select).queryByText("In review")).toBeNull();
 });
 

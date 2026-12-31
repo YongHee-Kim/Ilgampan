@@ -16,7 +16,7 @@ const project: Project = {
   name: "Piano",
   repo_tag: "piano-repo",
   created_at: "2026-12-29T21:30:00Z",
-  counts: { open: 1, in_progress: 2, review: 3, closed: 4 },
+  counts: { open: 1, in_progress: 2, blocked: 0, review: 3, closed: 4 },
 };
 const input = (label: RegExp | string) => screen.getByLabelText<HTMLInputElement>(label);
 
@@ -40,19 +40,18 @@ it("suggests a slug until it is edited, and shows a conflict beside it", async (
   expect(input(/^Slug/).value).toBe("mine");
 });
 
-it("links to the settings of the project on screen only, and marks the page that is open", async () => {
+it("marks the active project or board settings without a redundant per-project Settings link", async () => {
   const projects = [project, { ...project, id: 2, slug: "shaders", name: "Shaders", repo_tag: "" }];
   const at = (route: Route) => ({ projects, route, onChanged: vi.fn() });
-  const settings = () => screen.queryByRole("link", { name: "Settings" });
   const current = () => screen.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
 
   const view = render(Sidebar, at({ name: "issues", filter: {} }));
-  expect(settings()).toBeNull();
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
   await view.rerender(at({ name: "issues", filter: { project_id: 2 } }));
-  expect(settings()?.getAttribute("href")).toBe("#/projects/2/settings");
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
   expect(current().map((link) => link.getAttribute("href"))).toEqual(["#/issues?project_id=2"]);
-  await view.rerender(at({ name: "project_settings", projectId: 2 }));
-  expect(current()).toEqual([settings()]);
+  await view.rerender(at({ name: "settings" }));
+  expect(current().map((link) => link.getAttribute("href"))).toEqual(["#/settings"]);
 });
 
 it("leaves deleting, the repository and the status to other pages", () => {

@@ -60,7 +60,7 @@ export const DEFAULT_LABELS: readonly IssueLabel[] = [
   { name: "wontfix", colour: "#ffffff", description: "This will not be worked on" },
 ];
 
-const STATUSES: readonly unknown[] = ["open", "in_progress", "review", "closed"];
+const STATUSES: readonly unknown[] = ["open", "in_progress", "blocked", "review", "closed"];
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 // The limits in internal/board/text.go and refs.go.
@@ -726,7 +726,7 @@ export class MockStore {
   }
 
   private projectView({ next_issue_number: _, ...row }: ProjectRow): Project {
-    const counts: Record<Status, number> = { open: 0, in_progress: 0, review: 0, closed: 0 };
+    const counts: Record<Status, number> = { open: 0, in_progress: 0, blocked: 0, review: 0, closed: 0 };
     for (const i of this.issues) if (i.project_id === row.id) counts[i.status]++;
     return { ...row, counts };
   }
@@ -941,7 +941,7 @@ function checkAssignee(value: unknown): Assignee {
 }
 
 function checkStatus(value: unknown): Status {
-  if (!STATUSES.includes(value)) throw new HttpError(400, "The status must be open, in_progress, review or closed.");
+  if (!STATUSES.includes(value)) throw new HttpError(400, "The status must be open, in_progress, blocked, review or closed.");
   return value as Status;
 }
 

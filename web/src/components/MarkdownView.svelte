@@ -402,6 +402,10 @@
         background: var(--color-status-in-progress-soft);
         color: var(--color-status-in-progress);
       }
+      .md-ref-badge--blocked {
+        background: var(--color-status-blocked-soft);
+        color: var(--color-status-blocked);
+      }
       .md-ref-badge--review {
         background: var(--color-status-review-soft);
         color: var(--color-status-review);

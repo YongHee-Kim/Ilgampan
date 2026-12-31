@@ -8,8 +8,11 @@
   interface Props {
     /** The search is `q`. The rest is kept. */
     filter: IssueListQuery;
+    /** Focuses the box when mounted, e.g. after pressing `/` on another page. */
+    autoFocus?: boolean;
+    onFocused?: () => void;
   }
-  let { filter }: Props = $props();
+  let { filter, autoFocus = false, onFocused }: Props = $props();
 
   const DELAY_MS = 250;
   const q = $derived(filter.q ?? "");
@@ -23,6 +26,12 @@
     if (q === sent) return;
     clearTimeout(timer);
     text = sent = q;
+  });
+  $effect(() => {
+    if (!autoFocus || !input) return;
+    input.focus();
+    input.select();
+    onFocused?.();
   });
   onDestroy(() => clearTimeout(timer));
 

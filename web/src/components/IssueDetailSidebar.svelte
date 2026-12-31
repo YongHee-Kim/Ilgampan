@@ -32,9 +32,10 @@
   let saving = $state<Partial<Record<Choice, boolean>>>({});
   let errors = $state<Partial<Record<Choice, string>>>({});
   const assignees = ASSIGNEES.map((value) => ({ value, text: ASSIGNEE_TEXT[value] }));
-  // Only an agent can start a review.
+  // Only an agent can start a new review, but the user can reopen an existing one.
+  const hasReview = $derived(issue.comments.some((c) => c.kind === "review_request"));
   const statuses = $derived(
-    STATUSES.filter((s) => s !== "review" || issue.status === "review").map((value) => ({ value, text: STATUS_TEXT[value] })),
+    STATUSES.filter((s) => s !== "review" || hasReview).map((value) => ({ value, text: STATUS_TEXT[value] })),
   );
 
   async function choose(field: Choice, select: HTMLSelectElement) {

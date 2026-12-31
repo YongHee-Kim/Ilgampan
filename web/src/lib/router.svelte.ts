@@ -6,10 +6,11 @@ export type Route =
   | { name: "new_issue"; projectId?: number }
   | { name: "issue"; projectSlug: string; number: number; commentId?: number }
   | { name: "project_settings"; projectId: number }
+  | { name: "settings" }
   | { name: "not_found" };
 
 const TABS: readonly IssueTab[] = ["open", "closed"];
-const STATUSES: readonly Status[] = ["open", "in_progress", "review", "closed"];
+const STATUSES: readonly Status[] = ["open", "in_progress", "blocked", "review", "closed"];
 const ASSIGNEES: readonly AssigneeFilter[] = ["human", "agent", "none"];
 const SORTS: readonly IssueSort[] = ["updated", "newest", "oldest", "comments"];
 
@@ -28,6 +29,7 @@ export function parseRoute(hash: string): Route {
     const commentId = idIn(query, "comment");
     return commentId ? { name: "issue", projectSlug, number, commentId } : { name: "issue", projectSlug, number };
   }
+  if (path === "/settings") return { name: "settings" };
   const settings = /^\/projects\/(\d+)\/settings$/.exec(path);
   return settings ? { name: "project_settings", projectId: Number(settings[1]) } : { name: "not_found" };
 }
@@ -71,6 +73,8 @@ export const newIssueHref = (projectId?: number) =>
   projectId === undefined ? "#/issues/new" : `#/issues/new?project_id=${projectId}`;
 
 export const projectSettingsHref = (id: number) => `#/projects/${id}/settings`;
+
+export const globalSettingsHref = () => "#/settings";
 
 let current = $state.raw<Route>(parseRoute(location.hash));
 window.addEventListener("hashchange", () => (current = parseRoute(location.hash)));

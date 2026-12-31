@@ -224,6 +224,7 @@
                 {issue}
                 {comment}
                 {waiting}
+                latestReview={comment.id === latestReviewId}
                 reviewNumber={reviewIds.indexOf(comment.review_id ?? comment.id) + 1}
                 attachments={files}
                 {onChanged}

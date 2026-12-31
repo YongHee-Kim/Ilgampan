@@ -147,3 +147,13 @@ it("passes on the Markdown to quote, if there is any", async () => {
   render(IssueDetailComment, props(store.addComment(id, { body: "", attachment_ids: [draft.id] }).id));
   expect(screen.queryByRole("button", { name: "Quote reply" })).toBeNull();
 });
+
+it("ticks task-list checkboxes directly in the user's own comments", async () => {
+  const comment = store.addComment(id, { body: "- [ ] check box" });
+  render(IssueDetailComment, props(comment.id));
+  const checkbox = screen.getByRole("checkbox", { name: "check box" }) as HTMLInputElement;
+  expect(checkbox.checked).toBe(false);
+  await fireEvent.click(checkbox);
+  await waitFor(() => expect(edit).toHaveBeenCalledWith(comment.id, { body: "- [x] check box" }));
+  expect(onChanged).toHaveBeenCalled();
+});

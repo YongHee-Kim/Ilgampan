@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { editComment } from "../lib/api";
+  import { ApiError, editComment, updateIssue } from "../lib/api";
   import { drafts } from "../lib/drafts.svelte";
   import { issueHref } from "../lib/router.svelte";
   import { showToast } from "../lib/toast.svelte";
@@ -8,6 +8,7 @@
   import Attachments from "./Attachments.svelte";
   import Checklist from "./Checklist.svelte";
   import IssueDetailField from "./IssueDetailField.svelte";
+  import { toggleTask } from "./IssueDetailTasks";
   import IssueListBadge from "./IssueListBadge.svelte";
   import { authorName, fullTime, linkButtonClass } from "./IssueListShared";
   import IssueListTime from "./IssueListTime.svelte";
@@ -21,13 +22,15 @@
     reviewNumber: number;
     /** The review that waits for a verdict now. */
     waiting: boolean;
+    /** True if this is the latest review_request on the issue (even if already answered). */
+    latestReview?: boolean;
     attachments: Attachment[];
     /** After a verdict, with the new issue. Without one, the issue is fetched again. */
     onChanged: (updated?: IssueDetail) => void;
     /** Gets the Markdown to quote. No such button without it. */
     onQuote?: (text: string) => void;
   }
-  let { issue, comment, reviewNumber, waiting, attachments, onChanged, onQuote }: Props = $props();
+  let { issue, comment, reviewNumber, waiting, latestReview = false, attachments, onChanged, onQuote }: Props = $props();
 
   const isReview = $derived(comment.kind === "review_request");
   const draft = untrack(() => (isReview ? drafts.verdict(issue.id, comment.id) : null));
@@ -41,10 +44,50 @@
   const hasFiles = $derived(issue.attachments.some((a) => a.comment_id === comment.id));
   let field = $state<IssueDetailField>();
   let editing = $state(false);
+  let togglingTask = $state(false);
+  let taskError = $state("");
+  let refusedTasks = $state(0);
+  let reopening = $state(false);
+
+  async function reopenReview() {
+    if (reopening) return;
+    reopening = true;
+    try {
+      if (draft && draft.empty) {
+        for (const item of comment.checklist) {
+          if (item.mark || item.note) draft.setAnswer(item.id, { mark: item.mark, note: item.note });
+        }
+      }
+      const updated = await updateIssue(issue.id, { status: "review" });
+      onChanged(updated);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "The review couldn't be reopened.", { tone: "error" });
+    } finally {
+      reopening = false;
+    }
+  }
 
   async function save(body: string, files?: number[]) {
     await editComment(comment.id, { body, attachment_ids: files });
     onChanged();
+  }
+
+  async function toggleCommentTask(index: number, checked: boolean) {
+    if (togglingTask) return;
+    const body = toggleTask(comment.body, index, checked);
+    if (body === comment.body) return;
+    togglingTask = true;
+    taskError = "";
+    try {
+      if (body === null) throw new ApiError(409, "The comment has changed. Reload and try again.");
+      await editComment(comment.id, { body });
+      onChanged();
+    } catch (err) {
+      taskError = err instanceof ApiError ? err.message : "The box couldn't be changed.";
+      refusedTasks++;
+    } finally {
+      togglingTask = false;
+    }
   }
 
   async function copyLink() {
@@ -98,6 +141,11 @@
       </span>
     </span>
     <span class="ml-auto flex flex-wrap gap-x-3 text-xs">
+      {#if isReview && latestReview && !waiting}
+        <button type="button" class={linkButtonClass} disabled={reopening} onclick={reopenReview}>
+          {reopening ? "Reopening…" : "Reopen review"}
+        </button>
+      {/if}
       {#if editable}
         <button
           type="button"
@@ -116,12 +164,16 @@
   <div class="flex flex-col gap-3 px-3 py-2">
     {#snippet text()}
       {#if comment.body}
-        <MarkdownView
-          text={comment.body}
-          attachments={issue.attachments}
-          projectId={issue.project_id}
-          projectSlug={issue.project_slug}
-        />
+        {#key refusedTasks}
+          <MarkdownView
+            text={comment.body}
+            attachments={issue.attachments}
+            projectId={issue.project_id}
+            projectSlug={issue.project_slug}
+            onToggleTask={editable ? toggleCommentTask : undefined}
+            taskDisabled={togglingTask}
+          />
+        {/key}
       {/if}
     {/snippet}
     {#if editable}
@@ -143,6 +195,7 @@
     {:else}
       {@render text()}
     {/if}
+    {#if taskError}<p class="text-fail" role="alert">{taskError}</p>{/if}
     {#if attachments.length}<Attachments {attachments} withoutSets={checkedSets} />{/if}
     {#if draft && answering}
       <ReviewPanel {issue} review={comment} {reviewNumber} {draft} {waiting} {attachments} {onChanged} />

@@ -25,6 +25,8 @@
   --color-status-open-soft: #dafbe1;
   --color-status-in-progress: #0860ca;
   --color-status-in-progress-soft: #ddf4ff;
+  --color-status-blocked: #b81d28;
+  --color-status-blocked-soft: #ffebe9;
   --color-status-review: #835500;
   --color-status-review-soft: #fff1c2;
   --color-status-closed: #59636e;
@@ -60,6 +62,8 @@
     --color-status-open-soft: #12301b;
     --color-status-in-progress: #6cb0ff;
     --color-status-in-progress-soft: #14263f;
+    --color-status-blocked: #ff8c85;
+    --color-status-blocked-soft: #40181b;
     --color-status-review: #e3b341;
     --color-status-review-soft: #35280b;
     --color-status-closed: #9da7b3;

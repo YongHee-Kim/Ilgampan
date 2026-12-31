@@ -2,11 +2,12 @@
 import { createSubscriber } from "svelte/reactivity";
 import type { Status, Verdict } from "../lib/types";
 
-export const STATUSES: readonly Status[] = ["open", "in_progress", "review", "closed"];
+export const STATUSES: readonly Status[] = ["open", "in_progress", "blocked", "review", "closed"];
 
 export const STATUS_TEXT: Record<Status, string> = {
   open: "Open",
   in_progress: "In progress",
+  blocked: "Blocked",
   review: "In review",
   closed: "Closed",
 };

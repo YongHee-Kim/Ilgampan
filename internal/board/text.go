@@ -130,8 +130,8 @@ func (c *checker) slug(slug *string) {
 
 func (c *checker) status(s db.Status) {
 	switch s {
-	case db.StatusOpen, db.StatusInProgress, db.StatusReview, db.StatusClosed:
+	case db.StatusOpen, db.StatusInProgress, db.StatusBlocked, db.StatusReview, db.StatusClosed:
 	default:
-		c.fail("The status must be open, in_progress, review or closed.")
+		c.fail("The status must be open, in_progress, blocked, review or closed.")
 	}
 }

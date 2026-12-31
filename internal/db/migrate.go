@@ -22,13 +22,12 @@ var migration2 string
 //go:embed migrations/0003_per_project_issue_numbers.sql
 var migration3 string
 
+//go:embed migrations/0004_blocked_status.sql
+var migration4 string
+
 // migrations are applied in order. Migration n is migrations[n-1] and leaves
 // PRAGMA user_version at n. Never change one that has been released.
-//
-// Foreign keys are on while they run, so dropping a table also deletes the rows
-// that refer to it with ON DELETE CASCADE. Add columns instead of rebuilding a
-// table.
-var migrations = []string{migration1, migration2, migration3}
+var migrations = []string{migration1, migration2, migration3, migration4}
 
 // migrate applies the steps that the database at path doesn't have yet. They
 // share one transaction, so after a failure the database is exactly as before,
@@ -38,7 +37,23 @@ var migrations = []string{migration1, migration2, migration3}
 // write lock. So nothing can change between the backup and the first step, and
 // two programs starting together can't both apply a step.
 func migrate(ctx context.Context, pool *sql.DB, path string, now func() time.Time, steps []string) error {
-	tx, err := pool.BeginTx(ctx, nil)
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	// Disable foreign keys outside the transaction so table rebuilds (like
+	// changing a CHECK constraint) don't cascade-delete referencing rows.
+	// PRAGMA foreign_key_check verifies integrity before committing.
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("disable foreign keys for migration: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "PRAGMA foreign_keys = ON")
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -71,6 +86,15 @@ func migrate(ctx context.Context, pool *sql.DB, path string, now func() time.Tim
 		if _, err := tx.ExecContext(ctx, steps[n-1]); err != nil {
 			return fmt.Errorf("migration %d: %w", n, err)
 		}
+	}
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("check foreign keys: %w", err)
+	}
+	broken := rows.Next()
+	rows.Close()
+	if broken {
+		return errors.New("migration broke a foreign key")
 	}
 	// PRAGMA doesn't accept bound parameters.
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(steps))); err != nil {

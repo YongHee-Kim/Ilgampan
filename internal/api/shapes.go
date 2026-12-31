@@ -28,6 +28,7 @@ type project struct {
 type counts struct {
 	Open       int `json:"open"`
 	InProgress int `json:"in_progress"`
+	Blocked    int `json:"blocked"`
 	Review     int `json:"review"`
 	Closed     int `json:"closed"`
 }

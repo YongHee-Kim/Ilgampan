@@ -18,13 +18,21 @@ Run the last two lines again after any change to the code. Stop the board first,
 .\board.exe
 ```
 
-Open <http://127.0.0.1:8080>. Press Ctrl+C in the terminal to stop the board. Only this PC can reach it. Always use the same address: unposted answers written at `localhost:8080` don't appear at `127.0.0.1:8080`.
+`board.exe` starts the local server on <http://127.0.0.1:8080> and opens the board in its own window:
+
+* **System tray:** closing the window hides it in the system tray so agents can still reach the board. Click the tray icon (or right-click → **Open Board**) to bring it back, or choose **Quit** from the tray menu to stop the server.
+* **Single instance:** starting `board.exe` again brings the already-open window to the front.
+* **Notifications:** Windows shows a notification when an agent posts a review; clicking it opens that issue.
+* **Browser & headless mode:** <http://127.0.0.1:8080> still works in any browser, and `board.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
+
+Only this PC can reach the board. Unposted answers are stored per browser/window, so drafts written in the standalone window don't appear in a browser tab (and drafts at `localhost:8080` don't appear at `127.0.0.1:8080`).
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `--port` | 8080 | Port on 127.0.0.1 |
 | `--data` | `data` beside the program | Full path of the folder for the database and media |
 | `--max-upload-mb` | 100 | Largest size of one file |
+| `--no-window` | false | Run without opening a window or tray icon |
 
 ## Connect Agents
 
@@ -36,7 +44,7 @@ Then add the board to each agent as an HTTP MCP server, with the address `http:/
 claude mcp add --transport http --scope user board http://127.0.0.1:8080/mcp
 ```
 
-The board must be running when an agent uses it. Agents already know how to use the board from its own instructions, so short prompts are enough:
+The board must be running when an agent uses it. No separate skill installation is needed—the board sends its own usage instructions automatically over MCP, so short prompts are enough:
 
 * **Post work:** "Post this for review on the board, in project akbo. Put the old and new sounds in one set, and add a checklist."
 * **Pick up feedback:** "Check the board's inbox and work on what you find."
@@ -67,8 +75,15 @@ The board must be running when an agent uses it. Agents already know how to use 
 
 Press `?` on the page for all keyboard shortcuts.
 
-## Back It Up
+## Where Files Are Saved & Backups
 
-Stop the board, then copy the whole data folder. The database and the media belong together. Git ignores the default data folder, so committing the repository doesn't back it up.
+Everything lives in the data folder (`data/` beside `board.exe` by default, or the path passed to `--data`):
+
+* **`board.db`** — SQLite database holding projects, issues, comments, checklists, and attachment records.
+* **`media/<issue-id>/<attachment-id>.<ext>`** — all uploaded media files and attachments (images, audio, video, and other files), whether uploaded from the UI or attached by an agent.
+* **`orphans/`** — any unreferenced files found in `media/` on startup are moved here rather than deleted.
+* **`webview/`** — WebView2 browser storage (drafts and UI state) for the standalone window.
+
+To back up the board, stop it first, then copy the whole data folder. The database and the media belong together. Git ignores the default `data/` folder, so committing the repository doesn't back it up.
 
 A new version of the board may need to change the database. It then saves a copy beside it first, such as `board.db.v1-2026-12-30-212818.backup`, and never deletes these copies. To go back to one: stop the board, move `board.db`, `board.db-wal` and `board.db-shm` out of the data folder, copy the backup to `board.db`, and start the older version of the program.

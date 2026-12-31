@@ -318,7 +318,11 @@ func (b *Board) UpdateIssue(ctx context.Context, id int64, u IssueEdit) (IssueDe
 			return problem(KindConflict, nil, "The description has changed since you read it. Look at the new one before you change it.")
 		}
 		if u.Status != nil && *u.Status == db.StatusReview && issue.Status != db.StatusReview {
-			return invalid("Only an agent can start a review, by posting one.")
+			if _, err := w.LatestReview(ctx, id); errors.Is(err, db.ErrNotFound) {
+				return invalid("Only an agent can start a review, by posting one.")
+			} else if err != nil {
+				return err
+			}
 		}
 		if u.Labels != nil {
 			if err := knowsLabels(ctx, w.Reader, issue.ProjectID, *u.Labels); err != nil {

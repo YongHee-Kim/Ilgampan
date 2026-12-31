@@ -9,6 +9,7 @@ type Status string
 const (
 	StatusOpen       Status = "open"
 	StatusInProgress Status = "in_progress"
+	StatusBlocked    Status = "blocked"
 	StatusReview     Status = "review"
 	StatusClosed     Status = "closed"
 )
@@ -93,6 +94,7 @@ type Project struct {
 type StatusCounts struct {
 	Open       int
 	InProgress int
+	Blocked    int
 	Review     int
 	Closed     int
 }

@@ -2,7 +2,7 @@
 // internal/api/shapes_test.go reads this file: keep each union of texts and each field on one line, with
 // comments on lines of their own.
 
-export type Status = "open" | "in_progress" | "review" | "closed";
+export type Status = "open" | "in_progress" | "blocked" | "review" | "closed";
 export type Author = "human" | "agent";
 export type Verdict = "" | "green" | "amber" | "red";
 export type Mark = "" | "pass" | "fail";
@@ -271,3 +271,43 @@ export type BoardEvent =
   | { type: "issue.deleted"; project_id: number; project_slug: string; issue_id: number; issue_number: number }
   | { type: "attachment.created"; project_id: number; project_slug: string; issue_id: number; issue_number: number }
   | { type: "comment.created"; project_id: number; project_slug: string; issue_id: number; issue_number: number; kind: CommentKind };
+
+export interface FileTypeStat {
+  count: number;
+  bytes: number;
+}
+
+export interface StorageStats {
+  db_bytes: number;
+  media_bytes: number;
+  orphans_bytes: number;
+  webview_bytes: number;
+  total_bytes: number;
+  total_files: number;
+  project_count: number;
+  issue_count: number;
+  by_type: Record<MediaType, FileTypeStat>;
+}
+
+export interface GlobalSettings {
+  data_dir: string;
+  default_data_dir: string;
+  configured_data_dir: string;
+  db_path: string;
+  media_dir: string;
+  overridden_by_flag: boolean;
+  restart_required: boolean;
+  stats: StorageStats;
+}
+
+export interface MigrationStatus {
+  state: "idle" | "running" | "done" | "error";
+  source_dir: string;
+  dest_dir: string;
+  total_files: number;
+  copied_files: number;
+  total_bytes: number;
+  copied_bytes: number;
+  current_file: string;
+  error?: string;
+}

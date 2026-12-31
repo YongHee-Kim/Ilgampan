@@ -1,0 +1,282 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"log/slog"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
+	"ilgampan/internal/board"
+	"ilgampan/internal/db"
+	"ilgampan/internal/events"
+)
+
+// runDesktop starts the board server and opens it in its own WebView2 window,
+// with a system tray icon, single-instance focus handoff, and Windows toast
+// notifications when an agent posts a review.
+func runDesktop(opts options, dataDir string) error {
+	var mainWin atomic.Pointer[application.WebviewWindow]
+	var quitting atomic.Bool
+
+	showMain := func() {
+		if win := mainWin.Load(); win != nil {
+			showWindow(win)
+		}
+	}
+
+	icon := appIconPNG()
+	notifier := notifications.New()
+
+	// Create the Wails application before opening the port or data folder.
+	// If another copy for the same data folder is already running, Wails
+	// notifies it (triggering OnSecondInstanceLaunch) and exits cleanly here.
+	var app *application.App
+	app = application.New(application.Options{
+		Name:        "Ilgampan",
+		Description: "Local AI review board",
+		Icon:        icon,
+		LogLevel:    slog.LevelError,
+		Services: []application.Service{
+			application.NewService(notifier),
+		},
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: true,
+			WebviewUserDataPath:           filepath.Join(dataDir, "webview"),
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: singleInstanceID(dataDir),
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				showMain()
+			},
+		},
+		RawMessageHandler: func(_ application.Window, message string, origin *application.OriginInfo) {
+			if origin != nil && origin.TopOrigin != "" && origin.Origin != origin.TopOrigin {
+				return
+			}
+			switch {
+			case message == "zoom:in":
+				if win := mainWin.Load(); win != nil {
+					adjustZoom(win, 0.1)
+				}
+			case message == "zoom:out":
+				if win := mainWin.Load(); win != nil {
+					adjustZoom(win, -0.1)
+				}
+			case message == "zoom:reset":
+				if win := mainWin.Load(); win != nil {
+					win.ZoomReset()
+				}
+			default:
+				if rawURL, ok := strings.CutPrefix(message, "open-external:"); ok && isExternalWebURL(rawURL) {
+					if err := app.Browser.OpenURL(rawURL); err != nil {
+						log.Printf("Opening external URL %q: %v", rawURL, err)
+					}
+				}
+			}
+		},
+		OnShutdown: func() {
+			quitting.Store(true)
+		},
+	})
+
+	ln, err := listen(opts.port)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+
+	hub := events.NewHub()
+	b, closeBoard, err := openBoard(dataDir, opts.maxUploadMB<<20, hub)
+	if err != nil {
+		return err
+	}
+	defer closeBoard()
+
+	pickFolder := func(initialDir string) (string, error) {
+		d := app.Dialog.OpenFile().
+			CanChooseDirectories(true).
+			CanChooseFiles(false).
+			SetTitle("Choose data folder")
+		if initialDir != "" {
+			d.SetDirectory(initialDir)
+		}
+		if win := mainWin.Load(); win != nil {
+			d.AttachToWindow(win)
+		}
+		return d.PromptForSingleSelection()
+	}
+
+	handler := newHandler(ln, b, hub, dataDir, opts.data != "", pickFolder)
+	boardURL := "http://" + ln.Addr().String()
+
+	log.Printf("Board:        %s", boardURL)
+	log.Printf("Data folder:  %s", dataDir)
+	log.Printf("Upload limit: %d MB per file", opts.maxUploadMB)
+
+	serverCtx, stopServer := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
+	go func() {
+		serverDone <- serve(serverCtx, ln, handler, hub)
+	}()
+
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:              "Review board",
+		Width:              1280,
+		Height:             860,
+		MinWidth:           720,
+		MinHeight:          500,
+		URL:                boardURL,
+		EnableFileDrop:     true,
+		ZoomControlEnabled: true,
+	})
+	mainWin.Store(win)
+
+	// Closing the window hides it to the system tray so agents can still reach
+	// the board. Quitting from the tray menu (or Ctrl+C) lets it close.
+	win.RegisterHook(wailsevents.Common.WindowClosing, func(e *application.WindowEvent) {
+		if quitting.Load() {
+			return
+		}
+		win.Hide()
+		e.Cancel()
+	})
+
+	tray := app.SystemTray.New()
+	tray.SetIcon(icon)
+	tray.SetTooltip("Review board — " + boardURL)
+	menu := app.NewMenu()
+	menu.Add("Open Board").OnClick(func(*application.Context) {
+		showWindow(win)
+	})
+	menu.Add("Open in Browser").OnClick(func(*application.Context) {
+		_ = app.Browser.OpenURL(boardURL)
+	})
+	menu.AddSeparator()
+	menu.Add("Quit").OnClick(func(*application.Context) {
+		quitting.Store(true)
+		app.Quit()
+	})
+	tray.SetMenu(menu)
+	tray.OnClick(func() {
+		showWindow(win)
+	})
+	tray.OnDoubleClick(func() {
+		showWindow(win)
+	})
+
+	notifier.OnNotificationResponse(func(result notifications.NotificationResult) {
+		if result.Error != nil {
+			log.Printf("Notification response error: %v", result.Error)
+			return
+		}
+		hash, _ := result.Response.UserInfo["hash"].(string)
+		application.InvokeAsync(func() {
+			showWindow(win)
+			if hash != "" {
+				win.ExecJS(fmt.Sprintf("window.location.hash = %q", hash))
+			}
+		})
+	})
+
+	go watchReviews(serverCtx, hub, b, notifier.SendNotification)
+
+	runErr := app.Run()
+	stopServer()
+	serveErr := <-serverDone
+	if runErr != nil {
+		return runErr
+	}
+	return serveErr
+}
+
+func showWindow(win *application.WebviewWindow) {
+	win.UnMinimise()
+	win.Restore()
+	win.Show()
+	win.Focus()
+}
+
+func adjustZoom(win *application.WebviewWindow, delta float64) {
+	z := win.GetZoom()
+	if z <= 0 {
+		z = 1.0
+	}
+	next := z + delta
+	if next < 0.5 {
+		next = 0.5
+	} else if next > 3.0 {
+		next = 3.0
+	}
+	win.SetZoom(next)
+}
+
+// isExternalWebURL reports whether raw is an http or https URL with a host.
+func isExternalWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+// singleInstanceID scopes the single-instance lock to the data folder so that
+// starting the same board twice focuses its window, while separate boards with
+// different --data folders can still run side by side.
+func singleInstanceID(dataDir string) string {
+	norm := strings.ToLower(filepath.Clean(dataDir))
+	sum := sha256.Sum256([]byte(norm))
+	return "ilgampan-" + hex.EncodeToString(sum[:8])
+}
+
+type sendNotificationFunc func(notifications.NotificationOptions) error
+
+// watchReviews listens for agent review requests and raises a Windows toast
+// notification for each one.
+func watchReviews(ctx context.Context, hub *events.Hub, b *board.Board, send sendNotificationFunc) {
+	sub := hub.Subscribe()
+	defer sub.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-sub.C:
+			if !ok {
+				return
+			}
+			if ev.Name != events.CommentCreated || ev.Kind != string(db.KindReviewRequest) {
+				continue
+			}
+			opts := reviewNotification(ctx, b, ev)
+			if err := send(opts); err != nil {
+				log.Printf("Sending review notification: %v", err)
+			}
+		}
+	}
+}
+
+func reviewNotification(ctx context.Context, b *board.Board, ev events.Event) notifications.NotificationOptions {
+	title := fmt.Sprintf("Review requested · %s #%d", ev.ProjectSlug, ev.IssueNumber)
+	body := "An agent posted work for your review."
+	if detail, err := b.Issue(ctx, ev.IssueID, board.CommentRange{Latest: 1}); err == nil && detail.Title != "" {
+		body = detail.Title
+	}
+	return notifications.NotificationOptions{
+		ID:    fmt.Sprintf("review-%d-%d", ev.IssueID, time.Now().UnixNano()),
+		Title: title,
+		Body:  body,
+		Data: map[string]any{
+			"hash": fmt.Sprintf("#/issues/%s/%d", ev.ProjectSlug, ev.IssueNumber),
+		},
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -46,15 +47,25 @@ type options struct {
 	port        int
 	data        string // Empty means the folder beside the executable.
 	maxUploadMB int64
+	noWindow    bool
 }
 
 func parseFlags(args []string) (options, error) {
+	// Windows COM toast activation may launch the executable with -Embedding.
+	filtered := make([]string, 0, len(args))
+	for _, a := range args {
+		if strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding") {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
 	var o options
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
 	flags.IntVar(&o.port, "port", 8080, "port on 127.0.0.1")
 	flags.StringVar(&o.data, "data", "", "full path of the data folder (default: \"data\" beside the program)")
 	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
-	if err := flags.Parse(args); err != nil {
+	flags.BoolVar(&o.noWindow, "no-window", false, "run without opening a window")
+	if err := flags.Parse(filtered); err != nil {
 		return o, err
 	}
 
@@ -84,6 +95,9 @@ func run(opts options) error {
 	if err != nil {
 		return err
 	}
+	if !opts.noWindow {
+		return runDesktop(opts, dataDir)
+	}
 	// Listen before touching the data, so that a second copy started by mistake
 	// stops here. On another port, the folder's lock stops it.
 	ln, err := listen(opts.port)
@@ -99,15 +113,7 @@ func run(opts options) error {
 	}
 	defer closeBoard()
 
-	handler := api.New(
-		api.Config{
-			Port:   ln.Addr().(*net.TCPAddr).Port,
-			Page:   web.Dist(),
-			Events: hub,
-		},
-		api.BoardRoutes(b),
-		mcp.Routes(b),
-	)
+	handler := newHandler(ln, b, hub, dataDir, opts.data != "", nil)
 
 	log.Printf("Board:        http://%s", ln.Addr())
 	log.Printf("Data folder:  %s", dataDir)
@@ -118,6 +124,19 @@ func run(opts options) error {
 	defer stop()
 	context.AfterFunc(ctx, stop) // A second Ctrl+C then ends the program at once.
 	return serve(ctx, ln, handler, hub)
+}
+
+func newHandler(ln net.Listener, b *board.Board, hub *events.Hub, dataDir string, overriddenByFlag bool, pickFolder folderPickerFunc) http.Handler {
+	return api.New(
+		api.Config{
+			Port:   ln.Addr().(*net.TCPAddr).Port,
+			Page:   web.Dist(),
+			Events: hub,
+		},
+		api.BoardRoutes(b),
+		mcp.Routes(b),
+		settingsRoutes(b, dataDir, overriddenByFlag, pickFolder),
+	)
 }
 
 // openBoard locks dataDir and opens the database and the board in it. Call the
@@ -156,6 +175,9 @@ func openBoard(dataDir string, maxFileBytes int64, hub *events.Hub) (*board.Boar
 func resolveDataDir(data string) (string, error) {
 	if data != "" {
 		return filepath.Clean(data), nil
+	}
+	if cfg, err := loadConfig(); err == nil && cfg.DataDir != "" && filepath.IsAbs(cfg.DataDir) {
+		return filepath.Clean(cfg.DataDir), nil
 	}
 	exe, err := os.Executable()
 	if err != nil {

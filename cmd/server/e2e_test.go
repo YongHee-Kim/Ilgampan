@@ -67,7 +67,7 @@ func (s *syncBuffer) String() string {
 }
 
 func command(port int, data string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "--port", fmt.Sprint(port), "--data", data)
+	cmd := exec.Command(os.Args[0], "--no-window", "--port", fmt.Sprint(port), "--data", data)
 	cmd.Env = append(os.Environ(), runAsProgram+"=1")
 	// A group of its own, so that it can be told to stop without stopping the test.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}

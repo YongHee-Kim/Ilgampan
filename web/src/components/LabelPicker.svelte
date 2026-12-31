@@ -41,7 +41,11 @@
     if (event.isComposing) return;
     if (event.key === "Enter" && !(event.ctrlKey || event.metaKey)) {
       event.preventDefault(); // Or it would submit the form around the picker.
-      if (words && shown.length === 1 && !disabled) toggle(shown[0].name);
+      if (words && !disabled) {
+        const exact = shown.find((l) => l.name.toLowerCase() === words);
+        if (exact) toggle(exact.name);
+        else if (shown.length === 1) toggle(shown[0].name);
+      }
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       boxes()[0]?.focus();

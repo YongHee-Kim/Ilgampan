@@ -138,6 +138,10 @@ func TestUpdateIssue(t *testing.T) {
 			t.Errorf("status %s, want %s", d.Status, s)
 		}
 	}
+	// Once a review exists, the user can reopen it back to pending review.
+	if d := must[IssueDetail](t)(e.UpdateIssue(ctx, id, edit(db.IssueUpdate{Status: new(db.StatusReview)}))); d.Status != db.StatusReview {
+		t.Errorf("reopened status %s, want %s", d.Status, db.StatusReview)
+	}
 }
 
 func TestNotes(t *testing.T) {

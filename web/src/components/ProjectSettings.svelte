@@ -66,7 +66,9 @@
         readonly={saving}
         bind:value={repoTag}
       />
-      <p id="{uid}-tag-hint" class="mt-0.5 text-xs text-muted">A web address becomes a link above the project's issues.</p>
+      <p id="{uid}-tag-hint" class="mt-0.5 text-xs text-muted">
+        A web address opens in your browser; a local folder path (such as <span class="font-mono">E:\Projects\myapp</span>) opens in File Explorer.
+      </p>
     </div>
     <div>
       <label class="mb-1 block font-medium" for="{uid}-slug">Slug</label>

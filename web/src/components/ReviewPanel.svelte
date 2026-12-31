@@ -126,7 +126,7 @@
         review_id: review.id,
         verdict,
         body: content.text,
-        items: answers.filter((a) => a.mark || a.note.trim()),
+        items: answers.filter((a, i) => a.mark || a.note.trim() || review.checklist[i]?.mark || review.checklist[i]?.note),
         attachment_ids: content.files.map((f) => f.id),
       });
       draft.posted(content);

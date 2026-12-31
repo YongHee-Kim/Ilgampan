@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { issueHref, newIssueHref, projectSettingsHref } from "../lib/router.svelte";
+  import { ApiError, openProjectRepo } from "../lib/api";
   import { ASSIGNEE_TEXT } from "../lib/labels";
+  import { issueHref, newIssueHref, projectSettingsHref } from "../lib/router.svelte";
+  import { showToast } from "../lib/toast.svelte";
   import type { IssueListQuery, IssueSort, IssueSummary, IssueTab, Project } from "../lib/types";
   import IssueListBadge from "./IssueListBadge.svelte";
   import IssueListControls from "./IssueListControls.svelte";
@@ -19,8 +21,10 @@
     /** Shows the search box, tabs and menus that change the filter. Without them, all of `issues` is shown. */
     showFilter: boolean;
     projects: Project[];
+    focusSearch?: boolean;
+    onSearchFocused?: () => void;
   }
-  let { heading, issues, emptyText, filter, showFilter, projects }: Props = $props();
+  let { heading, issues, emptyText, filter, showFilter, projects, focusSearch = false, onSearchFocused }: Props = $props();
 
   const byUpdate = (a: IssueSummary, b: IssueSummary) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
   const ORDER: Record<IssueSort, (a: IssueSummary, b: IssueSummary) => number> = {
@@ -48,6 +52,15 @@
     const inTab = tab === "closed" ? closed : open.filter((i) => !status || i.status === status);
     return inTab.toSorted(ORDER[filter.sort ?? "updated"]);
   });
+  const isLocalFolder = (value: string) => /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(value.trim());
+
+  async function openRepoFolder(id: number) {
+    try {
+      await openProjectRepo(id);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not open folder in File Explorer.", { tone: "error" });
+    }
+  }
 </script>
 
 {#snippet count(value: number, word: string, path: string)}
@@ -65,10 +78,17 @@
   <div class="min-w-0">
     <h1 class="text-lg font-semibold break-words">{heading}</h1>
     {#if project?.repo_tag}
-      <!-- Anything can be written here, so only web addresses become links. -->
+      <!-- Web addresses open in the browser; local Windows paths open in File Explorer. -->
       {#if /^https?:\/\//i.test(project.repo_tag)}
         <a class="text-xs break-all text-accent hover:underline" href={project.repo_tag} target="_blank" rel="noopener noreferrer"
           >{project.repo_tag}</a
+        >
+      {:else if isLocalFolder(project.repo_tag)}
+        <button
+          type="button"
+          class="text-left font-mono text-xs break-all text-accent hover:underline"
+          title="Open folder in File Explorer"
+          onclick={() => openRepoFolder(project.id)}>{project.repo_tag}</button
         >
       {:else}
         <span class="font-mono text-xs break-all text-muted">{project.repo_tag}</span>
@@ -82,7 +102,7 @@
 </div>
 
 {#if showFilter}
-  <IssueListSearch {filter} />
+  <IssueListSearch {filter} autoFocus={focusSearch} onFocused={onSearchFocused} />
   <p class="sr-only" role="status">{filter.q ? `${plural(shown.length, `${tab} issue`)} found` : ""}</p>
   <IssueListControls {filter} {tab} {status} counts={{ open: open.length, closed: closed.length }} {issues} {projects} />
 {/if}

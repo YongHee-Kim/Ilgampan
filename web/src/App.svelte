@@ -1,12 +1,15 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import GlobalSettings from "./components/GlobalSettings.svelte";
   import IssueDetail from "./components/IssueDetail.svelte";
   import { reuse } from "./components/IssueDetailReuse";
   import IssueList from "./components/IssueList.svelte";
   import IssueMentionedIn from "./components/IssueMentionedIn.svelte";
+  import { isPageKey } from "./components/KeyboardHelpKeys";
   import NewIssuePage from "./components/NewIssuePage.svelte";
   import ProjectSettings from "./components/ProjectSettings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
+  import StandaloneNav from "./components/StandaloneNav.svelte";
   import Toasts from "./components/Toasts.svelte";
   import { ApiError, getIssue, listIssues, listProjects, subscribeEvents, type Connection } from "./lib/api";
   import { invalidateRefs } from "./lib/refs.svelte";
@@ -30,6 +33,7 @@
 
   let projectsVersion = $state(0);
   let viewVersion = $state(0);
+  let focusSearch = $state(false);
   const route = $derived(router.route);
 
   $effect(() => {
@@ -186,6 +190,7 @@
       if (issue?.project_slug === route.projectSlug && issue?.number === route.number) page += ` ${issue.title}`;
     } else if (route.name === "new_issue") page = "New issue";
     else if (route.name === "project_settings") page = project ? `Settings of ${project.name}` : "Project settings";
+    else if (route.name === "settings") page = "Settings";
     else if (route.name !== "not_found") page = listHeading;
     const waiting = projects.reduce((sum, p) => sum + p.counts.review, 0);
     return `${waiting ? `(${waiting}) ` : ""}${page ? `${page} · ` : ""}Review board`;
@@ -212,22 +217,87 @@
     event.preventDefault();
     event.dataTransfer.dropEffect = "none";
   }
+
+  function onGlobalKey(event: KeyboardEvent) {
+    const bridge = getWebViewBridge();
+    if (bridge && (event.ctrlKey || event.metaKey) && !event.altKey) {
+      if (event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd") {
+        event.preventDefault();
+        bridge.postMessage("zoom:in");
+        return;
+      }
+      if (event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract") {
+        event.preventDefault();
+        bridge.postMessage("zoom:out");
+        return;
+      }
+      if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
+        event.preventDefault();
+        bridge.postMessage("zoom:reset");
+        return;
+      }
+    }
+    if (route.name === "issues" || !isPageKey(event, "/")) return;
+    event.preventDefault();
+    focusSearch = true;
+    const pid =
+      projectId ??
+      (route.name === "issue" && issue?.project_slug === route.projectSlug && issue?.number === route.number
+        ? issue.project_id
+        : route.name === "new_issue"
+          ? route.projectId
+          : undefined);
+    location.hash = issuesHref(pid ? { project_id: pid } : {});
+  }
+  function getWebViewBridge(): { postMessage: (msg: string) => void } | undefined {
+    const w = window as { chrome?: { webview?: { postMessage?: (msg: string) => void } } };
+    return typeof w.chrome?.webview?.postMessage === "function" ? (w.chrome.webview as { postMessage: (msg: string) => void }) : undefined;
+  }
+  const standalone = $derived(typeof window !== "undefined" && Boolean(getWebViewBridge()));
+
+  function onWindowClick(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const bridge = getWebViewBridge();
+    if (!bridge || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>("a[href]");
+    if (!link) return;
+    let url: URL;
+    try {
+      url = new URL(link.href, location.href);
+    } catch {
+      return;
+    }
+    if ((url.protocol === "http:" || url.protocol === "https:") && url.origin !== location.origin) {
+      event.preventDefault();
+      bridge.postMessage(`open-external:${url.href}`);
+    }
+  }
 </script>
 
-<svelte:window ondragover={onStrayDrag} ondrop={onStrayDrag} />
+<svelte:window ondragover={onStrayDrag} ondrop={onStrayDrag} onkeydown={onGlobalKey} onclick={onWindowClick} />
 
 <svelte:head><title>{title}</title></svelte:head>
 
-<div class="flex min-h-screen flex-col md:flex-row">
+{#if standalone}
+  <StandaloneNav />
+{/if}
+
+<div class={["flex flex-col md:flex-row", standalone ? "min-h-[calc(100vh-2.25rem)]" : "min-h-screen"]}>
   <aside class="shrink-0 border-b border-line bg-surface p-3 md:w-60 md:border-r md:border-b-0">
     <Sidebar {projects} {route} onChanged={() => projectsVersion++} />
   </aside>
 
   <!-- While the message shows, the issue's status bar, which also sticks to the top, sits below it. -->
-  <main class={["min-w-0 flex-1 px-4 pb-4 md:px-6", stopped && "stopped [&_.status-bar]:top-7"]}>
+  <main
+    class={[
+      "min-w-0 flex-1 px-4 pb-4 md:px-6",
+      standalone && !stopped && "[&_.status-bar]:top-9",
+      stopped && (standalone ? "stopped [&_.status-bar]:top-16" : "stopped [&_.status-bar]:top-7"),
+    ]}
+  >
     <!-- Always here, with room of its own: screen readers then announce the message, and nothing
          moves when it appears. -->
-    <div class="pointer-events-none sticky top-0 z-30 -mx-4 h-7 md:-mx-6" role="status">
+    <div class={["pointer-events-none sticky z-30 -mx-4 h-7 md:-mx-6", standalone ? "top-9" : "top-0"]} role="status">
       {#if stopped}
         <p
           class="pointer-events-auto flex min-h-full items-center justify-center border-b border-fail bg-fail-soft px-4 text-center font-medium text-fail"
@@ -293,6 +363,8 @@
         {:else}
           <p class="text-muted">Loading…</p>
         {/if}
+      {:else if route.name === "settings"}
+        <GlobalSettings />
       {:else if route.name === "project_settings"}
         {#if project}
           {#key project.id}
@@ -318,6 +390,8 @@
           filter={queryOf(route)}
           showFilter={route.name === "issues"}
           {projects}
+          {focusSearch}
+          onSearchFocused={() => (focusSearch = false)}
         />
       {:else if failure?.route !== route}
         <p class="text-muted">Loading…</p>

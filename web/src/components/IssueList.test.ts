@@ -140,8 +140,8 @@ it("shows the queue as it is, without tabs or menus", () => {
 it("has menus of links that keep the rest of the filter", async () => {
   render(IssueList, list([], { project_id: 1, q: "a", status: "review" }));
   const status = await openMenu("Status");
-  expect(status.map(text)).toEqual(["Any open", "Open", "In progress", "In review"]);
-  expect(status.map((link) => link.getAttribute("aria-current"))).toEqual([null, null, null, "true"]);
+  expect(status.map(text)).toEqual(["Any open", "Open", "In progress", "Blocked", "In review"]);
+  expect(status.map((link) => link.getAttribute("aria-current"))).toEqual([null, null, null, null, "true"]);
   expect(status[0].getAttribute("href")).toBe("#/issues?project_id=1&q=a");
 
   const assignee = await openMenu("Assignee");

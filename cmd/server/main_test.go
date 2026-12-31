@@ -40,8 +40,8 @@ func TestParseFlags(t *testing.T) {
 	if want := (options{port: 8080, maxUploadMB: 100}); err != nil || got != want {
 		t.Errorf("defaults: %+v, %v", got, err)
 	}
-	got, err = parseFlags([]string{"--port", "9000", "--data", full, "--max-upload-mb", "5"})
-	if want := (options{port: 9000, data: full, maxUploadMB: 5}); err != nil || got != want {
+	got, err = parseFlags([]string{"--port", "9000", "--data", full, "--max-upload-mb", "5", "--no-window"})
+	if want := (options{port: 9000, data: full, maxUploadMB: 5, noWindow: true}); err != nil || got != want {
 		t.Errorf("all flags: %+v, %v", got, err)
 	}
 	for _, args := range [][]string{

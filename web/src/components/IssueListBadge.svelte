@@ -8,6 +8,7 @@
   const STATUS_CLASS: Record<Status, string> = {
     open: "bg-status-open-soft text-status-open",
     in_progress: "bg-status-in-progress-soft text-status-in-progress",
+    blocked: "bg-status-blocked-soft text-status-blocked",
     review: "bg-status-review-soft text-status-review",
     closed: "bg-status-closed-soft text-status-closed",
   };

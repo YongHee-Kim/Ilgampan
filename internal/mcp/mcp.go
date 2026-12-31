@@ -130,7 +130,7 @@ var (
 
 var listSchema = object(nil, properties{
 	"project":  projectSlug,
-	"status":   oneOf("", "open", "in_progress", "review", "closed"),
+	"status":   oneOf("", "open", "in_progress", "blocked", "review", "closed"),
 	"assignee": oneOf("", "user", "agent"),
 	"inbox":    {Type: "boolean", Description: "Only issues waiting on an agent"},
 	"limit":    {Type: "integer", Description: "1-100, default 20"},
@@ -319,7 +319,7 @@ var replySchema = object([]string{"project", "number", "body"}, properties{
 	"project":    projectSlug,
 	"number":     issueNumber,
 	"body":       text(""),
-	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "closed"),
+	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "blocked", "closed"),
 	"labels":     list("Replaces all labels; leave out to keep them", text("")),
 	"assignee":   oneOf("Leave out to keep it; empty clears it", "", "user", "agent"),
 	"agent_name": agentName,

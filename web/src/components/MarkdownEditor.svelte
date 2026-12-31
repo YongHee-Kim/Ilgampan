@@ -186,13 +186,17 @@
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
 
   function ondragover(event: DragEvent) {
-    if (hasFiles(event)) event.preventDefault();
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.stopPropagation(); // Keep desktop WebView2 drop listeners from overriding dropEffect.
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   }
 
   function ondrop(event: DragEvent) {
     dragDepth = 0;
     if (!hasFiles(event)) return;
     event.preventDefault(); // Otherwise the browser would leave the page to show the file.
+    event.stopPropagation();
     if (!uploads) return refuse();
     const place = document.caretPositionFromPoint?.(event.clientX, event.clientY);
     addFiles(event.dataTransfer!.files, place?.offsetNode === textarea ? place.offset : textarea.selectionEnd);

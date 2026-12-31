@@ -6,6 +6,7 @@ const selectProjects = `
 	SELECT p.id, p.slug, p.name, p.repo_tag, p.created_at,
 		COUNT(*) FILTER (WHERE i.status = 'open'),
 		COUNT(*) FILTER (WHERE i.status = 'in_progress'),
+		COUNT(*) FILTER (WHERE i.status = 'blocked'),
 		COUNT(*) FILTER (WHERE i.status = 'review'),
 		COUNT(*) FILTER (WHERE i.status = 'closed')
 	FROM projects p LEFT JOIN issues i ON i.project_id = p.id`
@@ -13,7 +14,7 @@ const selectProjects = `
 func scanProject(r row) (Project, error) {
 	var p Project
 	err := r.Scan(&p.ID, &p.Slug, &p.Name, &p.RepoTag, timeColumn{&p.CreatedAt},
-		&p.Counts.Open, &p.Counts.InProgress, &p.Counts.Review, &p.Counts.Closed)
+		&p.Counts.Open, &p.Counts.InProgress, &p.Counts.Blocked, &p.Counts.Review, &p.Counts.Closed)
 	return p, err
 }
 

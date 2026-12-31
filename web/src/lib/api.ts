@@ -3,6 +3,7 @@ import type {
   BoardEvent,
   Comment,
   CommentEdit,
+  GlobalSettings,
   Health,
   IssueDetail,
   IssueFilter,
@@ -11,6 +12,7 @@ import type {
   IssueSummary,
   Label,
   LabelPatch,
+  MigrationStatus,
   NewComment,
   NewIssue,
   NewLabel,
@@ -84,6 +86,24 @@ export const updateProject = (id: number, patch: ProjectPatch) =>
   request<Project>("PATCH", `/api/projects/${id}`, patch);
 
 export const deleteProject = (id: number) => request<void>("DELETE", `/api/projects/${id}`);
+
+export const openProjectRepo = (id: number) => request<void>("POST", `/api/projects/${id}/open-repo`);
+
+// Global settings
+
+export const getSettings = (signal?: AbortSignal) => request<GlobalSettings>("GET", "/api/settings", undefined, signal);
+
+export const updateSettings = (data_dir: string) => request<GlobalSettings>("PATCH", "/api/settings", { data_dir });
+
+export const openSettingsPath = (target: "data" | "db" | "media" | "source" | "dest") =>
+  request<void>("POST", "/api/settings/open", { target });
+
+export const pickDataFolder = () => request<{ path: string; cancelled: boolean }>("POST", "/api/settings/pick-folder");
+
+export const startDataMigration = (input: { data_dir?: string; reset?: boolean }) =>
+  request<MigrationStatus>("POST", "/api/settings/migrate", input);
+
+export const getDataMigration = () => request<MigrationStatus>("GET", "/api/settings/migrate");
 
 // Labels
 
