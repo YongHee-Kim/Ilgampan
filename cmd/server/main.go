@@ -61,7 +61,7 @@ func parseFlags(args []string) (options, error) {
 	}
 	var o options
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
-	flags.IntVar(&o.port, "port", 8080, "port on 127.0.0.1")
+	flags.IntVar(&o.port, "port", 48080, "port on 127.0.0.1")
 	flags.StringVar(&o.data, "data", "", "full path of the data folder (default: \"data\" beside the program)")
 	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
 	flags.BoolVar(&o.noWindow, "no-window", false, "run without opening a window")

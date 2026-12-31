@@ -18,18 +18,18 @@ Run the last two lines again after any change to the code. Stop the board first,
 .\board.exe
 ```
 
-`board.exe` starts the local server on <http://127.0.0.1:8080> and opens the board in its own window:
+`board.exe` starts the local server on <http://127.0.0.1:48080> and opens the board in its own window:
 
 * **System tray:** closing the window hides it in the system tray so agents can still reach the board. Click the tray icon (or right-click → **Open Board**) to bring it back, or choose **Quit** from the tray menu to stop the server.
 * **Single instance:** starting `board.exe` again brings the already-open window to the front.
 * **Notifications:** Windows shows a notification when an agent posts a review; clicking it opens that issue.
-* **Browser & headless mode:** <http://127.0.0.1:8080> still works in any browser, and `board.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
+* **Browser & headless mode:** <http://127.0.0.1:48080> still works in any browser, and `board.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
 
-Only this PC can reach the board. Unposted answers are stored per browser/window, so drafts written in the standalone window don't appear in a browser tab (and drafts at `localhost:8080` don't appear at `127.0.0.1:8080`).
+Only this PC can reach the board. Unposted answers are stored per browser/window, so drafts written in the standalone window don't appear in a browser tab (and drafts at `localhost:48080` don't appear at `127.0.0.1:48080`).
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `--port` | 8080 | Port on 127.0.0.1 |
+| `--port` | 48080 | Port on 127.0.0.1 |
 | `--data` | `data` beside the program | Full path of the folder for the database and media |
 | `--max-upload-mb` | 100 | Largest size of one file |
 | `--no-window` | false | Run without opening a window or tray icon |
@@ -38,10 +38,10 @@ Only this PC can reach the board. Unposted answers are stored per browser/window
 
 First create a project on the page: agents can't create projects. In prompts, use its short name (slug), such as `akbo`.
 
-Then add the board to each agent as an HTTP MCP server, with the address `http://127.0.0.1:8080/mcp`. In Claude Code, this makes it available in all your projects:
+Then add the board to each agent as an HTTP MCP server, with the address `http://127.0.0.1:48080/mcp`. In Claude Code, this makes it available in all your projects:
 
 ```powershell
-claude mcp add --transport http --scope user board http://127.0.0.1:8080/mcp
+claude mcp add --transport http --scope user board http://127.0.0.1:48080/mcp
 ```
 
 The board must be running when an agent uses it. No separate skill installation is needed—the board sends its own usage instructions automatically over MCP, so short prompts are enough:

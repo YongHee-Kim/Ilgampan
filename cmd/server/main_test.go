@@ -37,7 +37,7 @@ func TestDataFolderIgnoresWorkingDirectory(t *testing.T) {
 func TestParseFlags(t *testing.T) {
 	full := filepath.Join(t.TempDir(), "board")
 	got, err := parseFlags(nil)
-	if want := (options{port: 8080, maxUploadMB: 100}); err != nil || got != want {
+	if want := (options{port: 48080, maxUploadMB: 100}); err != nil || got != want {
 		t.Errorf("defaults: %+v, %v", got, err)
 	}
 	got, err = parseFlags([]string{"--port", "9000", "--data", full, "--max-upload-mb", "5", "--no-window"})
