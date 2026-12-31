@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -62,6 +63,7 @@ func newServer(b *board.Board) *sdk.Server {
 	addTool(s, "post_review", false, "Ask the user to review work on an issue. Copies the files to the board, "+
 		"sets the status to review and replaces a review still waiting. If a file fails, nothing is posted.", reviewSchema, t.postReview)
 	addTool(s, "reply_issue", false, "Comment on an issue, which takes it out of the inbox.", replySchema, t.replyIssue)
+	addTool(s, "manage_labels", false, "List, create, update, or delete labels of a project.", labelSchema, t.manageLabels)
 	return s
 }
 
@@ -359,4 +361,132 @@ func parseAssignee(s string) (db.Assignee, error) {
 
 func invalid(format string, args ...any) error {
 	return &board.Error{Kind: board.KindInvalid, Message: fmt.Sprintf(format, args...)}
+}
+
+type labelInput struct {
+	Project     string  `json:"project"`
+	Action      string  `json:"action"`
+	Name        string  `json:"name"`
+	NewName     *string `json:"new_name"`
+	Colour      *string `json:"colour"`
+	Description *string `json:"description"`
+}
+
+var labelSchema = object([]string{"project", "action"}, properties{
+	"project":     projectSlug,
+	"action":      oneOf("What to do with the project's labels", "list", "create", "update", "delete"),
+	"name":        text("Label name (required for create, update, delete)"),
+	"new_name":    text("New label name (for update)"),
+	"colour":      text("Hex colour like #d73a4a (default #ededed for create)"),
+	"description": text("Short description of the label"),
+})
+
+func (t tools) manageLabels(ctx context.Context, in labelInput) (string, error) {
+	p, err := t.findProject(ctx, in.Project)
+	if err != nil {
+		return "", err
+	}
+	switch in.Action {
+	case "list":
+		labels, err := t.b.Labels(ctx, p.ID)
+		if err != nil {
+			return "", err
+		}
+		if len(labels) == 0 {
+			return fmt.Sprintf("No labels in [proj:%s].", p.Slug), nil
+		}
+		var lines []string
+		for _, l := range labels {
+			line := fmt.Sprintf("%s %s (%d)", l.Name, l.Colour, l.IssueCount)
+			if l.Description != "" {
+				line += " — " + l.Description
+			}
+			lines = append(lines, line)
+		}
+		return strings.Join(lines, "\n"), nil
+
+	case "create":
+		colour := "#ededed"
+		if in.Colour != nil && strings.TrimSpace(*in.Colour) != "" {
+			colour = *in.Colour
+		}
+		desc := ""
+		if in.Description != nil {
+			desc = *in.Description
+		}
+		l, err := t.b.CreateLabel(ctx, p.ID, db.IssueLabel{Name: in.Name, Colour: colour, Description: desc})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Created label %q %s in [proj:%s]", l.Name, l.Colour, p.Slug), nil
+
+	case "update":
+		target, err := t.findLabel(ctx, p.ID, in.Name)
+		if err != nil {
+			return "", err
+		}
+		l, err := t.b.UpdateLabel(ctx, target.ID, db.LabelUpdate{
+			Name:        in.NewName,
+			Colour:      in.Colour,
+			Description: in.Description,
+		})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Updated label %q %s in [proj:%s]", l.Name, l.Colour, p.Slug), nil
+
+	case "delete":
+		target, err := t.findLabel(ctx, p.ID, in.Name)
+		if err != nil {
+			return "", err
+		}
+		if err := t.b.DeleteLabel(ctx, target.ID); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Deleted label %q from [proj:%s]", target.Name, p.Slug), nil
+
+	default:
+		return "", invalid(`The action must be list, create, update or delete.`)
+	}
+}
+
+func (t tools) findProject(ctx context.Context, slug string) (db.Project, error) {
+	projects, err := t.b.Projects(ctx)
+	if err != nil {
+		return db.Project{}, err
+	}
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	var slugs []string
+	for _, p := range projects {
+		if p.Slug == slug {
+			return p, nil
+		}
+		slugs = append(slugs, p.Slug)
+	}
+	if len(slugs) == 0 {
+		return db.Project{}, &board.Error{Kind: board.KindNotFound, Message: "There are no projects yet."}
+	}
+	return db.Project{}, &board.Error{Kind: board.KindNotFound, Message: fmt.Sprintf("There is no such project. Use one of: %s.", strings.Join(slugs, ", "))}
+}
+
+func (t tools) findLabel(ctx context.Context, projectID int64, name string) (db.Label, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return db.Label{}, invalid("The label name is required.")
+	}
+	labels, err := t.b.Labels(ctx, projectID)
+	if err != nil {
+		return db.Label{}, err
+	}
+	var names []string
+	for _, l := range labels {
+		if l.Name == name {
+			return l, nil
+		}
+		names = append(names, l.Name)
+	}
+	if len(names) == 0 {
+		return db.Label{}, &board.Error{Kind: board.KindNotFound, Message: fmt.Sprintf(`This project has no label "%s", as it has no labels.`, name)}
+	}
+	return db.Label{}, &board.Error{Kind: board.KindNotFound, Message: fmt.Sprintf(`This project has no label "%s". Use: %s.`, name, strings.Join(names, ", "))}
 }

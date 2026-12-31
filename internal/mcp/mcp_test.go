@@ -640,7 +640,7 @@ func TestToolList(t *testing.T) {
 		t.Error("the tool list has an output schema")
 	}
 	inputs := map[string]any{"list_issues": listInput{}, "get_issue": getInput{}, "create_issue": createInput{},
-		"post_review": reviewInput{}, "reply_issue": replyInput{}}
+		"post_review": reviewInput{}, "reply_issue": replyInput{}, "manage_labels": labelInput{}}
 	if len(list.Tools) != len(inputs) {
 		t.Errorf("%d tools", len(list.Tools))
 	}
@@ -972,4 +972,38 @@ func TestPerProjectNumbers(t *testing.T) {
 	} {
 		e.wantError(c.tool, c.a, c.want)
 	}
+}
+
+func TestManageLabels(t *testing.T) {
+	e := newEnv(t)
+
+	// Create a new label with default colour, then with custom colour & description.
+	e.want("manage_labels", args{"project": "audio", "action": "create", "name": "dsp"},
+		`Created label "dsp" #ededed in [proj:audio]`)
+	e.want("manage_labels", args{"project": "audio", "action": "create", "name": "mixer", "colour": "#123456", "description": "Mixing"},
+		`Created label "mixer" #123456 in [proj:audio]`)
+
+	// List includes the new labels.
+	res, err := e.agent.CallTool(t.Context(), &sdk.CallToolParams{Name: "manage_labels", Arguments: args{"project": "audio", "action": "list"}})
+	if err != nil || res.IsError {
+		t.Fatalf("unexpected list error: %v, %+v", err, res)
+	}
+	listText := res.Content[0].(*sdk.TextContent).Text
+	if !strings.Contains(listText, "mixer #123456 (0) — Mixing") || !strings.Contains(listText, "dsp #ededed (0)") {
+		t.Fatalf("unexpected list:\n%s", listText)
+	}
+
+	// Update name, colour, and description.
+	e.want("manage_labels", args{"project": "audio", "action": "update", "name": "dsp", "new_name": "audio-dsp", "colour": "#abcdef", "description": "DSP work"},
+		`Updated label "audio-dsp" #abcdef in [proj:audio]`)
+
+	// Delete the label.
+	e.want("manage_labels", args{"project": "audio", "action": "delete", "name": "audio-dsp"},
+		`Deleted label "audio-dsp" from [proj:audio]`)
+
+	// Unknown project & unknown label errors.
+	e.wantError("manage_labels", args{"project": "missing", "action": "list"},
+		`There is no such project. Use one of: audio.`)
+	e.wantError("manage_labels", args{"project": "audio", "action": "delete", "name": "audio-dsp"},
+		`This project has no label "audio-dsp". Use: bug, documentation, duplicate, enhancement, invalid, mixer, question, wontfix.`)
 }
