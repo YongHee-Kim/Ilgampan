@@ -45,7 +45,7 @@
 
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { fileLimit } from "../lib/api";
+  import { cachedFileLimit, fileLimit } from "../lib/api";
   import { swapped } from "../lib/drafts.svelte";
   import { picturesIn } from "../lib/markdown";
   import { playback } from "../lib/playback.svelte";
@@ -221,7 +221,23 @@
     return () => window.removeEventListener("ilgampan:oversize-paths", onOversizePaths);
   });
 
-  async function ondrop(event: DragEvent) {
+  function installWailsDropHook() {
+    const w = window as {
+      _wails?: { handlePlatformFileDrop?: (files: string[], x: number, y: number) => void };
+      chrome?: { webview?: { postMessage?: (msg: string) => void } };
+    };
+    w._wails ??= {};
+    w._wails.handlePlatformFileDrop = (files: string[]) => {
+      window.dispatchEvent(new CustomEvent("ilgampan:oversize-paths", { detail: files }));
+    };
+    w.chrome?.webview?.postMessage?.("wails:runtime:ready");
+  }
+
+  onMount(() => {
+    void fileLimit();
+  });
+
+  function ondrop(event: DragEvent) {
     dragDepth = 0;
     if (!hasFiles(event)) return;
     event.preventDefault(); // Otherwise the browser would leave the page to show the file.
@@ -236,21 +252,20 @@
         chrome?: { webview?: { postMessageWithAdditionalObjects?: (msg: string, objs: unknown[]) => void } };
       }
     ).chrome?.webview;
-    if (wv?.postMessageWithAdditionalObjects) {
-      const limit = await fileLimit();
-      if (limit !== undefined) {
-        const normal: File[] = [];
-        const oversize: File[] = [];
-        for (const f of dropped) {
-          if (f.size > limit) oversize.push(f);
-          else normal.push(f);
-        }
-        if (oversize.length) {
-          if (normal.length) addFiles(normal, at);
-          pendingOversizeAt = at;
-          wv.postMessageWithAdditionalObjects("file:drop:0:0", oversize);
-          return;
-        }
+    const limit = cachedFileLimit();
+    if (wv?.postMessageWithAdditionalObjects && limit !== undefined) {
+      const normal: File[] = [];
+      const oversize: File[] = [];
+      for (const f of dropped) {
+        if (f.size > limit) oversize.push(f);
+        else normal.push(f);
+      }
+      if (oversize.length) {
+        if (normal.length) addFiles(normal, at);
+        pendingOversizeAt = at;
+        installWailsDropHook();
+        wv.postMessageWithAdditionalObjects("file:drop:0:0", oversize);
+        return;
       }
     }
     addFiles(dropped, at);

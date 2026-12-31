@@ -249,6 +249,18 @@
         return;
       }
     }
+    if (bridge && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === "BrowserBack") {
+        event.preventDefault();
+        history.back();
+        return;
+      }
+      if (event.key === "BrowserForward") {
+        event.preventDefault();
+        history.forward();
+        return;
+      }
+    }
     if (route.name === "issues" || !isPageKey(event, "/")) return;
     event.preventDefault();
     focusSearch = true;
@@ -284,16 +296,16 @@
       bridge.postMessage(`open-external:${url.href}`);
     }
   }
-  function onWindowMouseUp(event: MouseEvent) {
-    if (!standalone) return;
-    if (event.button === 3) {
-      event.preventDefault();
-      history.back();
-    } else if (event.button === 4) {
-      event.preventDefault();
-      history.forward();
-    }
-  }
+  $effect(() => {
+    const bridge = getWebViewBridge();
+    if (!bridge) return;
+    const w = window as { _wails?: { handlePlatformFileDrop?: (files: string[], x: number, y: number) => void } };
+    w._wails ??= {};
+    w._wails.handlePlatformFileDrop = (files: string[]) => {
+      window.dispatchEvent(new CustomEvent("ilgampan:oversize-paths", { detail: files }));
+    };
+    bridge.postMessage("wails:runtime:ready");
+  });
 </script>
 
 <svelte:window
@@ -301,7 +313,6 @@
   ondrop={onStrayDrag}
   onkeydown={onGlobalKey}
   onclick={onWindowClick}
-  onmouseup={onWindowMouseUp}
 />
 
 <svelte:head><title>{title}</title></svelte:head>

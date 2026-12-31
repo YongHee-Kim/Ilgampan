@@ -225,12 +225,21 @@ async function checkSizes(files: readonly File[], signal?: AbortSignal): Promise
   throw new ApiError(413, `The file is larger than the limit of ${size}.`);
 }
 
+let lastFileLimit: number | undefined;
+
+/** The last known upload size limit in bytes, for synchronous checks during drop events. */
+export const cachedFileLimit = (): number | undefined => lastFileLimit;
+
 /** The largest file that the board takes, or undefined if it can't say. */
 export async function fileLimit(signal?: AbortSignal): Promise<number | undefined> {
   try {
     const health = await request<Health | undefined>("GET", "/api/health", undefined, signal);
     const limit = health?.max_file_bytes;
-    return typeof limit === "number" && limit > 0 ? limit : undefined;
+    if (typeof limit === "number" && limit > 0) {
+      lastFileLimit = limit;
+      return limit;
+    }
+    return undefined;
   } catch (err) {
     if (signal?.aborted) throw err;
     return undefined;

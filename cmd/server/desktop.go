@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	wintoast "git.sr.ht/~jackmordaunt/go-toast/v2/wintoast"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -32,6 +33,26 @@ import (
 func runDesktop(opts options, dataDir string) error {
 	var mainWin atomic.Pointer[application.WebviewWindow]
 	var quitting atomic.Bool
+	var lastNavMs atomic.Int64
+
+	navHistory := func(dir int) {
+		now := time.Now().UnixMilli()
+		prev := lastNavMs.Load()
+		if now-prev < 120 || !lastNavMs.CompareAndSwap(prev, now) {
+			return
+		}
+		win := mainWin.Load()
+		if win == nil {
+			return
+		}
+		js := "window.history.back()"
+		if dir > 0 {
+			js = "window.history.forward()"
+		}
+		application.InvokeAsync(func() {
+			win.ExecJS(js)
+		})
+	}
 
 	showAndNavigate := func(hash string) {
 		win := mainWin.Load()
@@ -61,33 +82,15 @@ func runDesktop(opts options, dataDir string) error {
 			DisableQuitOnLastWindowClosed: true,
 			WebviewUserDataPath:           filepath.Join(dataDir, "webview"),
 			WndProcInterceptor: func(_ uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
-				const (
-					wmAppCommand = 0x0319
-					wmXButtonUp  = 0x020C
-				)
-				win := mainWin.Load()
-				if win == nil {
-					return 0, false
-				}
-				switch msg {
-				case wmAppCommand:
+				const wmAppCommand = 0x0319
+				if msg == wmAppCommand {
 					cmd := (lParam >> 16) & 0x0FFF
 					if cmd == 1 { // APPCOMMAND_BROWSER_BACKWARD
-						win.ExecJS("window.history.back()")
+						navHistory(-1)
 						return 1, true
 					}
 					if cmd == 2 { // APPCOMMAND_BROWSER_FORWARD
-						win.ExecJS("window.history.forward()")
-						return 1, true
-					}
-				case wmXButtonUp:
-					btn := (wParam >> 16) & 0xFFFF
-					if btn == 1 { // XBUTTON1
-						win.ExecJS("window.history.back()")
-						return 1, true
-					}
-					if btn == 2 { // XBUTTON2
-						win.ExecJS("window.history.forward()")
+						navHistory(1)
 						return 1, true
 					}
 				}
@@ -127,6 +130,7 @@ func runDesktop(opts options, dataDir string) error {
 		},
 		OnShutdown: func() {
 			quitting.Store(true)
+			uninstallMouseNavHook()
 		},
 	})
 
@@ -190,6 +194,19 @@ func runDesktop(opts options, dataDir string) error {
 		ZoomControlEnabled: true,
 	})
 	mainWin.Store(win)
+
+	// Install the low-level mouse hook on the UI thread (which owns the
+	// Windows message loop) once the window is up.
+	win.OnWindowEvent(wailsevents.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
+		application.InvokeAsync(func() {
+			installMouseNavHook(func() uintptr {
+				if w := mainWin.Load(); w != nil {
+					return uintptr(w.NativeWindow())
+				}
+				return 0
+			}, navHistory)
+		})
+	})
 
 	// Closing the window hides it to the system tray so agents can still reach
 	// the board. Quitting from the tray menu (or Ctrl+C) lets it close.
