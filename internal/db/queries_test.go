@@ -208,7 +208,7 @@ func TestListIssueFilters(t *testing.T) {
 		{"label is exact", IssueFilter{Label: "audio"}, []int64{c, a}},
 		{"assignee", IssueFilter{Assignee: AssigneeHuman}, []int64{e}},
 		{"label is not a pattern", IssueFilter{Label: "audi%"}, []int64{}},
-		{"title or body, any case", IssueFilter{Query: "REVERB"}, []int64{b, a}},
+		{"title or body, any case", IssueFilter{Query: "REVERB"}, []int64{a, b}},
 		{"percent", IssueFilter{Query: "100%"}, []int64{a}},
 		{"only percent", IssueFilter{Query: "%"}, []int64{a}},
 		{"underscore", IssueFilter{Query: "e_c"}, []int64{c}},
@@ -343,6 +343,11 @@ func TestInbox(t *testing.T) {
 		{"handed over and answered", AuthorAgent, func(t *testing.T, d *DB, id int64) {
 			assign(t, d, user, id, AssigneeAgent)
 			addComment(t, d, agent(id))
+		}, WaitingOnAgent},
+		{"handed over, then claimed", AuthorAgent, func(t *testing.T, d *DB, id int64) {
+			assign(t, d, user, id, AssigneeAgent)
+			addComment(t, d, agent(id))
+			setStatus(t, d, id, StatusInProgress)
 		}, WaitingOnNobody},
 		{"handed over and reviewed", AuthorAgent, func(t *testing.T, d *DB, id int64) {
 			assign(t, d, user, id, AssigneeAgent)
@@ -356,6 +361,7 @@ func TestInbox(t *testing.T) {
 		{"handed over, answered, and assigned to an agent again", AuthorAgent, func(t *testing.T, d *DB, id int64) {
 			assign(t, d, user, id, AssigneeAgent)
 			addComment(t, d, agent(id))
+			setStatus(t, d, id, StatusInProgress)
 			assign(t, d, user, id, AssigneeAgent) // No change
 		}, WaitingOnNobody},
 		{"assigned to an agent by an agent", AuthorAgent, func(t *testing.T, d *DB, id int64) {

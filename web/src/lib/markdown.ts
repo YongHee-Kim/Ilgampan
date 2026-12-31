@@ -101,10 +101,9 @@ export function sanitize(html: string, task?: MarkdownOptions["task"]): Document
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ADD_URI_SAFE_ATTR: ["start", "align", "type", "checked"],
-    ALLOWED_URI_REGEXP: /^(?:https?:\/\/|mailto:|#\/issues|\/api\/media\/)/i,
+    ALLOWED_URI_REGEXP: /^(?:https?:\/\/|mailto:|local:\/\/\/|#\/issues|\/api\/media\/)/i,
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|local):|\/|#)/i,
     ALLOWED_NAMESPACES: ["http://www.w3.org/1999/xhtml"],
     RETURN_DOM_FRAGMENT: true,
   });

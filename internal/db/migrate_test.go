@@ -3,6 +3,7 @@ package db
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"log"
 	"net/url"
 	"os"
@@ -69,16 +70,17 @@ func TestUpgradeMakesABackup(t *testing.T) {
 	if data := must[[]byte](t)(os.ReadFile(path)); bytes.Contains(data, []byte("second")) {
 		t.Fatal("the change is in the main file already, so this proves nothing")
 	}
+	base := len(migrations)
 	useMigrations(t, later("CREATE TABLE extra (x);")...)
 	upgraded := openAt(t, path, clock.Now)
-	if v := userVersion(t, upgraded); v != 4 {
-		t.Errorf("version = %d, want 4", v)
+	if v := userVersion(t, upgraded); v != base+1 {
+		t.Errorf("version = %d, want %d", v, base+1)
 	}
-	first := path + ".v3-2026-12-29-213000.backup"
+	first := fmt.Sprintf("%s.v%d-2026-12-29-213000.backup", path, base)
 	if got := backups(t, path); len(got) != 1 || got[0] != first {
 		t.Fatalf("backups %q, want %q", got, first)
 	}
-	wantBackup(t, first, 3, 2)
+	wantBackup(t, first, base, 2)
 	if s := logged.String(); strings.Count(s, "\n") != 1 || !strings.Contains(s, first) {
 		t.Errorf("logged %q", s)
 	}
@@ -98,9 +100,10 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 
 	// The first new step works, but must not stay without the second one.
 	released := migrations
+	base := len(released)
 	useMigrations(t, later("CREATE TABLE extra (x); DELETE FROM projects;", "SELECT * FROM missing;")...)
 	for range 2 { // At the same second, so that the names would be the same.
-		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), "migration 5") {
+		if _, err := Open(t.Context(), path, clock.Now); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migration %d", base+2)) {
 			t.Fatalf("got %v", err)
 		}
 	}
@@ -109,7 +112,7 @@ func TestFailedUpgradeLeavesTheOldDatabase(t *testing.T) {
 		t.Fatalf("backups: %q", got)
 	}
 	for _, b := range got {
-		wantBackup(t, b, 3, 1)
+		wantBackup(t, b, base, 1)
 	}
 
 	migrations = released
@@ -126,12 +129,13 @@ func TestNoUpgradeWithoutABackup(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(path+".backup.tmp", "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	base := len(migrations)
 	useMigrations(t, later("CREATE TABLE extra (x);")...)
 	if _, err := Open(t.Context(), path, newClock().Now); err == nil || !strings.Contains(err.Error(), "backing it up failed") {
 		t.Fatalf("got %v", err)
 	}
-	if v := userVersion(t, d); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := userVersion(t, d); v != base {
+		t.Errorf("version = %d, want %d", v, base)
 	}
 }
 

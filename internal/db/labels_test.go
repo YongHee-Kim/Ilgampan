@@ -93,19 +93,21 @@ func TestHistory(t *testing.T) {
 	}
 
 	claude := Actor{AuthorAgent, "claude"}
-	must[Issue](t)(d.UpdateIssue(ctx, claude, is.ID, IssueUpdate{Body: new("C"), RepoRef: new("r")})) // Not in the history
+	must[Issue](t)(d.UpdateIssue(ctx, claude, is.ID, IssueUpdate{Body: new("C"), RepoRef: new("r")}))
 	must[Issue](t)(d.UpdateIssue(ctx, claude, is.ID, IssueUpdate{
 		Title: new("New"), Status: new(StatusInProgress), Assignee: new(AssigneeNobody), Labels: &[]string{"question", "wontfix"},
 	}))
 	must[Issue](t)(d.UpdateIssue(ctx, user, is.ID, IssueUpdate{Status: new(StatusClosed)}))
 	want := []IssueEvent{
-		{1, claude, EventTitle, "Old", "New", clock.Now()},
-		{2, claude, EventStatus, "open", "in_progress", clock.Now()},
-		{3, claude, EventAssignee, "agent", "", clock.Now()},
-		{4, claude, EventLabelRemoved, "bug", "", clock.Now()},
-		{5, claude, EventLabelAdded, "", "question", clock.Now()},
-		{6, claude, EventLabelAdded, "", "wontfix", clock.Now()},
-		{7, user, EventStatus, "in_progress", "closed", clock.Now()},
+		{1, claude, EventBody, "B", "", clock.Now()},
+		{2, claude, EventRepoRef, "", "r", clock.Now()},
+		{3, claude, EventTitle, "Old", "New", clock.Now()},
+		{4, claude, EventStatus, "open", "in_progress", clock.Now()},
+		{5, claude, EventAssignee, "agent", "", clock.Now()},
+		{6, claude, EventLabelRemoved, "bug", "", clock.Now()},
+		{7, claude, EventLabelAdded, "", "question", clock.Now()},
+		{8, claude, EventLabelAdded, "", "wontfix", clock.Now()},
+		{9, user, EventStatus, "in_progress", "closed", clock.Now()},
 	}
 	if got := must[[]IssueEvent](t)(d.ListIssueEvents(ctx, is.ID)); !reflect.DeepEqual(got, want) {
 		t.Errorf("got\n%+v, want\n%+v", got, want)

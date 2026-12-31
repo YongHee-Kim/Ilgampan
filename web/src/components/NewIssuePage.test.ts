@@ -21,7 +21,7 @@ const makeProject = (id: number, slug: string, name: string): Project => ({
   name,
   repo_tag: "",
   created_at: "2026-12-30T10:00:00Z",
-  counts: { open: 0, in_progress: 0, review: 0, closed: 0 },
+  counts: { open: 0, in_progress: 0, blocked: 0, review: 0, closed: 0 },
 });
 
 const makeLabel = (id: number, project_id: number, name: string, colour = "#d73a4a"): Label => ({

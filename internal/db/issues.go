@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,12 +17,12 @@ import (
 //     the user: the latest comment or, without comments, the issue itself unless
 //     it is closed.
 //   - The user handed it over, and it isn't closed.
-//   - An agent created it open and assigned it to an agent, and nobody has
-//     commented yet (orchestrator -> worker handoff).
+//   - An agent created it and it is open and assigned to an agent (status-driven
+//     work queue; claiming via in_progress takes it out of the inbox).
 const inInbox = `(COALESCE(last.verdict, '') <> ''
 	OR i.assignee <> 'human' AND COALESCE(last.author = 'human', i.author = 'human' AND i.status <> 'closed')
 	OR i.handed_over = 1 AND i.status <> 'closed'
-	OR i.author = 'agent' AND i.assignee = 'agent' AND i.status = 'open' AND last.id IS NULL)`
+	OR i.author = 'agent' AND i.assignee = 'agent' AND i.status = 'open')`
 
 const fromIssues = `
 	FROM issues i
@@ -73,9 +74,20 @@ func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary,
 	if f.Assignee != "" {
 		add(`i.assignee = ?`, f.Assignee)
 	}
+	var orderParts []string
+	var orderArgs []any
 	if f.Query != "" {
 		pattern := "%" + escapeLike(f.Query) + "%"
-		add(`(i.title LIKE ? ESCAPE '\' OR i.body LIKE ? ESCAPE '\')`, pattern, pattern)
+		numStr := strings.TrimPrefix(strings.TrimSpace(f.Query), "#")
+		if num, err := strconv.ParseInt(numStr, 10, 64); err == nil && num > 0 {
+			add(`(i.number = ? OR i.title LIKE ? ESCAPE '\' OR i.body LIKE ? ESCAPE '\')`, num, pattern, pattern)
+			orderParts = append(orderParts, `CASE WHEN i.number = ? THEN 0 WHEN i.title LIKE ? ESCAPE '\' THEN 1 ELSE 2 END`)
+			orderArgs = append(orderArgs, num, pattern)
+		} else {
+			add(`(i.title LIKE ? ESCAPE '\' OR i.body LIKE ? ESCAPE '\')`, pattern, pattern)
+			orderParts = append(orderParts, `CASE WHEN i.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END`)
+			orderArgs = append(orderArgs, pattern)
+		}
 	}
 	if f.Inbox {
 		add(inInbox)
@@ -85,7 +97,15 @@ func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary,
 	if len(where) > 0 {
 		query += ` WHERE ` + strings.Join(where, ` AND `)
 	}
-	query += ` ORDER BY i.updated_at DESC, i.id DESC`
+	// When paging with offset > 0, sort by stable id DESC so concurrent updates
+	// don't shift items across pages.
+	if f.Offset > 0 {
+		orderParts = append(orderParts, `i.id DESC`)
+	} else {
+		orderParts = append(orderParts, `i.updated_at DESC`, `i.id DESC`)
+	}
+	query += ` ORDER BY ` + strings.Join(orderParts, `, `)
+	args = append(args, orderArgs...)
 	if f.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, f.Limit)
@@ -205,7 +225,10 @@ func (w *Writer) UpdateIssue(ctx context.Context, by Actor, id int64, u IssueUpd
 		if i, err = w.GetIssue(ctx, id); err != nil {
 			return err
 		}
-		return w.addChanges(ctx, by, before.IssueSummary, i.IssueSummary)
+		if u.SkipHistory {
+			return nil
+		}
+		return w.addChanges(ctx, by, before, i)
 	})
 	return i, err
 }

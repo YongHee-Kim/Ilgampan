@@ -119,7 +119,7 @@ func TestAgentsAssign(t *testing.T) {
 	reply(AgentReply{Assignee: new(db.AssigneeNobody)})
 	e.events()
 	p := reply(AgentReply{Assignee: new(db.AssigneeAgent), Labels: &[]string{" Bug ", "question", "bug"}})
-	if p.Issue.Assignee != db.AssigneeAgent || !slices.Equal(p.Issue.LabelNames(), []string{"bug", "question"}) || p.Issue.WaitingOn != "" {
+	if p.Issue.Assignee != db.AssigneeAgent || !slices.Equal(p.Issue.LabelNames(), []string{"bug", "question"}) || p.Issue.WaitingOn != "agent" {
 		t.Errorf("after the reply: %+v", p.Issue)
 	}
 	e.wantEvents("comment.created note", "issue.changed")

@@ -25,7 +25,7 @@ const continuation = "    "
 // the agent asked for comments since a certain one.
 const textLimit = 4000
 
-func formatList(issues []db.IssueSummary, limit int) string {
+func formatList(issues []db.IssueSummary, limit, offset int) string {
 	if len(issues) == 0 {
 		return "No issues."
 	}
@@ -49,11 +49,8 @@ func formatList(issues []db.IssueSummary, limit int) string {
 			fmt.Fprintf(&b, " [%s]", strings.Join(labels, ","))
 		}
 	}
-	switch {
-	case more && limit < maxListLimit:
-		fmt.Fprintf(&b, "\nMore exist. Raise limit (max %d) or filter.", maxListLimit)
-	case more:
-		b.WriteString("\nMore exist. Filter by project or status.")
+	if more {
+		fmt.Fprintf(&b, "\nMore exist. Use offset: %d to see the next page, or filter.", offset+len(issues))
 	}
 	return b.String()
 }

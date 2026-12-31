@@ -146,6 +146,8 @@ const (
 	EventAssignee     EventKind = "assignee"
 	EventLabelAdded   EventKind = "label_added"
 	EventLabelRemoved EventKind = "label_removed"
+	EventBody         EventKind = "body"
+	EventRepoRef      EventKind = "repo_ref"
 )
 
 // IssueEvent is one change in the history of an issue.
@@ -210,12 +212,13 @@ type NewIssue struct {
 // IssueUpdate holds the changes for [Writer.UpdateIssue]. Nil fields stay as
 // they are.
 type IssueUpdate struct {
-	Title    *string
-	Status   *Status
-	Labels   *[]string // Names. Replaces all labels
-	Assignee *Assignee
-	RepoRef  *string
-	Body     *string
+	Title       *string
+	Status      *Status
+	Labels      *[]string // Names. Replaces all labels
+	Assignee    *Assignee
+	RepoRef     *string
+	Body        *string
+	SkipHistory bool // Do not write issue_events (for initial upload placeholder rewrites)
 }
 
 // IssueFilter selects issues for [Reader.ListIssues]. Conditions are combined,

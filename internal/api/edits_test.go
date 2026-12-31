@@ -126,7 +126,7 @@ func TestEditIssue(t *testing.T) {
 			t.Errorf("got %+v", v)
 		}
 	}
-	want := map[string]string{"assignee": ">human", "title": "x>y", "status": "open>in_progress", "label_added": ">bug"}
+	want := map[string]string{"assignee": ">human", "body": "- [ ] a>", "title": "x>y", "status": "open>in_progress", "label_added": ">bug"}
 	if d.Assignee != "human" || fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("assigned to %q, events %v, want %v", d.Assignee, got, want)
 	}

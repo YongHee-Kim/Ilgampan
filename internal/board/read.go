@@ -96,6 +96,14 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 			}
 			f.ProjectID = p.ID
 		}
+		if f.Label != "" {
+			f.Label = strings.ToLower(strings.TrimSpace(f.Label))
+			if f.ProjectID != 0 {
+				if err := knowsLabels(ctx, r, f.ProjectID, []string{f.Label}); err != nil {
+					return err
+				}
+			}
+		}
 		var err error
 		issues, err = r.ListIssues(ctx, db.IssueFilter{
 			ProjectID: f.ProjectID,

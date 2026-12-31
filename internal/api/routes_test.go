@@ -114,7 +114,7 @@ func TestIssues(t *testing.T) {
 	e.json("POST", "/api/issues", `{"project_id":0,"title":"x"}`).refused(400, "project_id must be")
 	e.json("POST", "/api/issues", `{"project_id":99,"title":"x"}`).refused(404, "no project 99")
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"  "}`).refused(400, "title")
-	e.json("POST", "/api/issues", `{"project_id":2,"title":"x","labels":["dsp"]}`).refused(400, "Use: accessibility, bug,")
+	e.json("POST", "/api/issues", `{"project_id":2,"title":"x","labels":["dsp"]}`).refused(400, "Use: bug, documentation,")
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"x","assignee":"gpt"}`).refused(400, "assignee")
 	e.json("POST", "/api/issues", `{"project_id":1,"title":"x","assignee":null}`).refused(400, "null")
 }

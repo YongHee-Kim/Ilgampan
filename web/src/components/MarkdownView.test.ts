@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getRefs } from "../lib/api";
+import { getRefs, openLocalFile } from "../lib/api";
 import { playback, type PlaybackSource } from "../lib/playback.svelte";
 import { clearRefs } from "../lib/refs.svelte";
 import { dismissToast, toasts } from "../lib/toast.svelte";
@@ -10,9 +10,11 @@ import MarkdownView from "./MarkdownView.svelte";
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   getRefs: vi.fn(),
+  openLocalFile: vi.fn(),
 }));
 
 const mockedGetRefs = vi.mocked(getRefs);
+const mockedOpenLocalFile = vi.mocked(openLocalFile);
 
 /** The id differs from the number, so that a mix-up shows. */
 const makeRef = (number: number, extra: Partial<IssueRef> = {}): IssueRef => ({
@@ -316,5 +318,26 @@ describe("issue references", () => {
     expect(container.querySelector("code")?.textContent).toBe("![code.png](upload:1)");
     expect(container.textContent).toContain("![missing.png](upload:2)");
     expect(container.textContent).toContain("![bad](javascript:alert(1))");
+  });
+
+  it("renders local:/// links as Local file buttons and tolerates malformed percent-encoding", async () => {
+    mockedOpenLocalFile.mockResolvedValue();
+    const { container } = render(MarkdownView, {
+      text: "Before [clip.mp4](local:///H:/Videos/my%20clip.mp4) middle [bad](local:///C:/x/100%.mp4) after",
+      attachments: [],
+    });
+
+    // Valid local link becomes a distinct Local file button and opens the decoded Windows path.
+    const btn = screen.getByRole("button", { name: /clip\.mp4/ });
+    expect(btn.classList.contains("md-local-file")).toBe(true);
+    expect(btn.textContent).toContain("Local file");
+    await fireEvent.click(btn);
+    expect(mockedOpenLocalFile).toHaveBeenCalledWith("H:\\Videos\\my clip.mp4");
+
+    // Malformed percent-encoding does not throw or hide surrounding text.
+    expect(container.textContent).toContain("Before");
+    expect(container.textContent).toContain("middle");
+    expect(container.textContent).toContain("bad");
+    expect(container.textContent).toContain("after");
   });
 });

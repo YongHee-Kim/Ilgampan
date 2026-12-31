@@ -32,7 +32,7 @@ func TestLabels(t *testing.T) {
 	e.project("core")
 	var list []label
 	e.get("/api/projects/1/labels").into(200, &list)
-	if len(list) != 10 || list[1] != (label{list[1].ID, 1, "bug", "#d73a4a", "Something isn't working", 0}) {
+	if len(list) != 7 || list[0] != (label{list[0].ID, 1, "bug", "#d73a4a", "Something isn't working", 0}) {
 		t.Errorf("the default labels are %+v", list)
 	}
 

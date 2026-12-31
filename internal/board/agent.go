@@ -276,7 +276,29 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
-			canClose := review.Verdict == db.VerdictAmber || (before.Author == db.AuthorAgent && errors.Is(err, db.ErrNotFound))
+			canClose := review.Verdict == db.VerdictAmber
+			if !canClose && before.Author == db.AuthorAgent && errors.Is(err, db.ErrNotFound) {
+				if before.Assignee == db.AssigneeHuman {
+					return invalid("This issue is assigned to the user, so an agent can't close it.")
+				}
+				comments, err := w.ListComments(ctx, before.ID, db.CommentFilter{Latest: 1})
+				if err != nil {
+					return err
+				}
+				if len(comments) > 0 && comments[len(comments)-1].Author == db.AuthorHuman {
+					return invalid("The user wrote the latest comment on this issue. Reply first instead of closing it.")
+				}
+				events, err := w.ListIssueEvents(ctx, before.ID)
+				if err != nil {
+					return err
+				}
+				for _, ev := range events {
+					if ev.Kind == db.EventStatus && ev.By.Author == db.AuthorHuman && ev.Old == string(db.StatusClosed) {
+						return invalid("The user reopened this issue, so only the user can close it.")
+					}
+				}
+				canClose = true
+			}
 			if !canClose {
 				return invalid("Only the user can close this issue. An agent may close one only after an amber verdict on its latest review, or if an agent created it and it has never been in review.")
 			}
@@ -351,6 +373,17 @@ func (b *Board) AgentUpdateIssue(ctx context.Context, projectSlug string, number
 		}
 		if before.Author != db.AuthorAgent {
 			return invalid("Only agent-created issues can be edited by an agent.")
+		}
+		if (n.Title != nil || n.Body != nil) && (before.Status == db.StatusReview || before.Status == db.StatusClosed) {
+			return invalid("Title and body can't be edited while the issue is in review or closed. You can still update repo_ref.")
+		}
+		if n.Body != nil {
+			if *n.Body == "" && before.Body != "" {
+				return invalid("The description can't be cleared with update_issue.")
+			}
+			if n.ExpectedBody == nil && before.Body != "" {
+				return invalid("Provide expected_body when updating an existing description so concurrent edits aren't overwritten.")
+			}
 		}
 		if n.ExpectedBody != nil && *n.ExpectedBody != before.Body {
 			return problem(KindConflict, nil, "The description has changed since you read it. Look at the new one before you change it.")

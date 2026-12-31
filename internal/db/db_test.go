@@ -143,7 +143,7 @@ func TestOpenRefusesNewerVersion(t *testing.T) {
 	if !errors.Is(err, ErrNewerSchema) {
 		t.Fatalf("got %v, want ErrNewerSchema", err)
 	}
-	for _, part := range []string{path, "99", "up to 3"} {
+	for _, part := range []string{path, "99", fmt.Sprintf("up to %d", len(migrations))} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("message %q doesn't mention %q", err, part)
 		}
@@ -165,12 +165,12 @@ func TestFailedMigrationIsUndone(t *testing.T) {
 	if n != 0 {
 		t.Error("the failed step left a table behind")
 	}
-	steps = steps[:4]
+	steps = steps[:len(migrations)+1]
 	if err := migrate(t.Context(), d.pool, path, time.Now, steps); err != nil {
 		t.Fatal(err)
 	}
-	if v := userVersion(t, d); v != 4 {
-		t.Errorf("version = %d, want 4", v)
+	if v := userVersion(t, d); v != len(migrations)+1 {
+		t.Errorf("version = %d, want %d", v, len(migrations)+1)
 	}
 }
 

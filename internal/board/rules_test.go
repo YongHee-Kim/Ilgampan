@@ -78,7 +78,7 @@ func TestCreateIssue(t *testing.T) {
 		{func(n *NewIssue) { n.Body = strings.Repeat("a", maxBody+1) }, "body has"},
 		{func(n *NewIssue) { n.Labels = []string{strings.Repeat("a", maxLabel+1)} }, "label has"},
 		{func(n *NewIssue) { n.Labels = many }, "21 labels"},
-		{func(n *NewIssue) { n.Labels = []string{"bug", "dsp"} }, `no label "dsp". Use: accessibility, bug, `},
+		{func(n *NewIssue) { n.Labels = []string{"bug", "dsp"} }, `no label "dsp". Use: bug, documentation, `},
 		{func(n *NewIssue) { n.Assignee = "claude" }, "assignee must be"},
 		{func(n *NewIssue) { n.RepoRef = strings.Repeat("a", maxRef+1) }, "repo ref has"},
 	} {

@@ -25,9 +25,12 @@ var migration3 string
 //go:embed migrations/0004_blocked_status.sql
 var migration4 string
 
+//go:embed migrations/0005_body_repo_events.sql
+var migration5 string
+
 // migrations are applied in order. Migration n is migrations[n-1] and leaves
 // PRAGMA user_version at n. Never change one that has been released.
-var migrations = []string{migration1, migration2, migration3, migration4}
+var migrations = []string{migration1, migration2, migration3, migration4, migration5}
 
 // migrate applies the steps that the database at path doesn't have yet. They
 // share one transaction, so after a failure the database is exactly as before,

@@ -180,7 +180,14 @@
     // Style direct local-file links distinctly from board-hosted media links.
     for (const link of fragment.querySelectorAll<HTMLAnchorElement>('a[href^="local:///"]')) {
       const rawHref = link.getAttribute("href") ?? "";
-      const decoded = decodeURIComponent(rawHref.slice("local:///".length)).replaceAll("/", "\\");
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(rawHref.slice("local:///".length)).replaceAll("/", "\\");
+      } catch {
+        // Malformed percent-encoding (e.g. a hand-typed "100%.mp4"): leave as plain text so it never breaks rendering.
+        link.replaceWith(document.createTextNode(link.textContent || rawHref));
+        continue;
+      }
       const label = link.textContent?.trim() || decoded;
       const btn = document.createElement("button");
       btn.type = "button";

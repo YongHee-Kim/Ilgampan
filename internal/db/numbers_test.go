@@ -112,8 +112,8 @@ func TestUpgradeNumbersIssues(t *testing.T) {
 
 	migrations = released
 	d := openAt(t, path, time.Now)
-	if v := userVersion(t, d); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := userVersion(t, d); v != len(migrations) {
+		t.Errorf("version = %d, want %d", v, len(migrations))
 	}
 	const all = `SELECT json_array(id, project_id, number) FROM issues ORDER BY id`
 	want := []string{"[2,3,1]", "[3,1,1]", "[5,1,2]", "[8,3,2]", "[9,1,3]", "[20,3,3]", "[21,3,4]"}
@@ -123,7 +123,7 @@ func TestUpgradeNumbersIssues(t *testing.T) {
 	if got := rows(t, d, `SELECT next_issue_number FROM projects ORDER BY id`); !slices.Equal(got, []string{"4", "5", "1"}) {
 		t.Errorf("next numbers %q", got)
 	}
-	for _, c := range []struct{ project, id, number int64 }{{1, 31, 4}, {3, 32, 5}, {4, 33, 1}, {1, 34, 5}} {
+	for _, c := range []struct{ project, id, number int64 }{{1, 22, 4}, {3, 23, 5}, {4, 24, 1}, {1, 25, 5}} {
 		if i := addIssue(t, d, c.project, "new"); i.ID != c.id || i.Number != c.number {
 			t.Errorf("project %d: new issue %d has the number %d, want %d and %d", c.project, i.ID, i.Number, c.id, c.number)
 		}

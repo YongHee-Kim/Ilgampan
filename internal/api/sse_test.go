@@ -110,8 +110,8 @@ func TestChangesSendTheirEvents(t *testing.T) {
 	for _, tc := range []struct{ method, path, body, want string }{
 		{"PATCH", "/api/projects/2", `{"name":"새 이름"}`, project},
 		{"POST", "/api/projects/2/labels", `{"name":"dsp","colour":"#123456"}`, project},
-		{"PATCH", "/api/labels/21", `{"colour":"#654321"}`, project},
-		{"DELETE", "/api/labels/21", "", project},
+		{"PATCH", "/api/labels/15", `{"colour":"#654321"}`, project},
+		{"DELETE", "/api/labels/15", "", project},
 		{"PATCH", "/api/comments/1", `{"body":"y"}`, "issue.changed\n" + issue},
 		{"PATCH", "/api/issues/2", `{"assignee":"human"}`, "issue.changed\n" + issue},
 		{"DELETE", "/api/issues/2", "", "issue.deleted\n" + issue},

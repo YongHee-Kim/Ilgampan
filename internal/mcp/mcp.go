@@ -25,14 +25,15 @@ const maxListLimit = 100
 // session, and some clients cut them off at 2 KB, so keep them short.
 const instructions = `A local board where agents post work and one person, the user, reviews it.
 
-Issue numbers start at #1 in each project, so get_issue, post_review, and reply_issue take project (slug) and number.
+Issue numbers start at #1 in each project, so get_issue, update_issue, post_review, and reply_issue take project (slug) and number.
 
-To poll, call list_issues with inbox=true, and project if you know its slug. It lists the issues waiting on an agent; get_issue shows why. Call reply_issue as soon as you start work: that takes the issue out of the inbox, so no other agent picks it up.
+To poll, call list_issues with inbox=true, and project if you know its slug. It lists issues waiting on an agent (including open agent-created tasks assigned to agent); get_issue shows why. Call reply_issue with status=in_progress when you claim a task so it leaves the inbox and no other agent picks it up. Use update_issue to revise title, body, or repo_ref on an agent-created open/in_progress issue (pass expected_body when editing an existing body).
 
 The user answers post_review with a verdict:
 - green: approved and closed. Acknowledge with a short reply_issue.
 - amber: approved with follow-ups. Call create_issue for each one, then reply_issue with status=closed.
 - red: make the changes, then call post_review again.
+Agent-created tasks that never entered review (and aren't assigned to user, waiting on a user comment, or reopened by the user) can also be closed with reply_issue status=closed.
 
 Texts are Markdown. #42 links to issue 42 in the same project, and ![label](/api/media/108) shows the board's image 108. [108@0:05.2] or [108@0:05.2-0:07] is a moment or range in audio or video file 108, as m:ss.
 
@@ -178,7 +179,7 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return formatList(issues, limit), nil
+	return formatList(issues, limit, offset), nil
 }
 
 type getInput struct {
@@ -285,10 +286,10 @@ type updateIssueInput struct {
 var updateIssueSchema = object([]string{"project", "number"}, properties{
 	"project":       projectSlug,
 	"number":        issueNumber,
-	"title":         text("New title"),
-	"body":          text("New Markdown description"),
+	"title":         text("New title (open/in_progress/blocked only)"),
+	"body":          text("New Markdown description (open/in_progress/blocked only; cannot clear non-empty body)"),
 	"repo_ref":      text("Branch or commit, such as engine@feat/mixer"),
-	"expected_body": text("Optional current body; fails with conflict if it changed"),
+	"expected_body": text("Current body; required when updating an existing body, fails with conflict if it changed"),
 	"agent_name":    agentName,
 })
 
@@ -381,7 +382,7 @@ var replySchema = object([]string{"project", "number", "body"}, properties{
 	"project":    projectSlug,
 	"number":     issueNumber,
 	"body":       text(""),
-	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed only after amber", "open", "in_progress", "blocked", "closed"),
+	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed is allowed after amber or on an agent-created non-review task not assigned to or waiting on the user", "open", "in_progress", "blocked", "closed"),
 	"labels":     list("Replaces all labels; leave out to keep them", text("")),
 	"assignee":   oneOf("Leave out to keep it; empty clears it", "", "user", "agent"),
 	"agent_name": agentName,

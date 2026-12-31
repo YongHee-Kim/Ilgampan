@@ -253,7 +253,7 @@ func (b *Board) createIssue(ctx context.Context, n db.NewIssue, project func(*db
 				return c.err
 			}
 			by := db.Actor{Author: n.Author, AgentName: n.AgentName}
-			if _, err := t.UpdateIssue(ctx, by, i.ID, db.IssueUpdate{Body: &body}); err != nil {
+			if _, err := t.UpdateIssue(ctx, by, i.ID, db.IssueUpdate{Body: &body, SkipHistory: true}); err != nil {
 				return err
 			}
 		}

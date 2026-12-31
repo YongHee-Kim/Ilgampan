@@ -139,7 +139,7 @@ func (r *Reader) ListIssueEvents(ctx context.Context, issueID int64) ([]IssueEve
 }
 
 // addChanges adds an event for each difference between two states of an issue.
-func (w *Writer) addChanges(ctx context.Context, by Actor, before, after IssueSummary) error {
+func (w *Writer) addChanges(ctx context.Context, by Actor, before, after Issue) error {
 	add := func(kind EventKind, old, new string) error {
 		_, err := w.q.ExecContext(ctx, `
 			INSERT INTO issue_events (issue_id, author, agent_name, kind, old, new, created_at)
@@ -150,6 +150,12 @@ func (w *Writer) addChanges(ctx context.Context, by Actor, before, after IssueSu
 	var errs []error
 	if before.Title != after.Title {
 		errs = append(errs, add(EventTitle, before.Title, after.Title))
+	}
+	if before.Body != after.Body {
+		errs = append(errs, add(EventBody, before.Body, ""))
+	}
+	if before.RepoRef != after.RepoRef {
+		errs = append(errs, add(EventRepoRef, before.RepoRef, after.RepoRef))
 	}
 	if before.Status != after.Status {
 		errs = append(errs, add(EventStatus, string(before.Status), string(after.Status)))

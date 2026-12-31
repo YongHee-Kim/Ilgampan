@@ -10,7 +10,7 @@ export type CommentKind = "note" | "review_request" | "feedback";
 export type MediaType = "image" | "video" | "audio" | "other";
 /** "human" is the user, "agent" is any agent, and "" is nobody. */
 export type Assignee = "" | "human" | "agent";
-export type EventKind = "status" | "title" | "assignee" | "label_added" | "label_removed";
+export type EventKind = "status" | "title" | "assignee" | "label_added" | "label_removed" | "body" | "repo_ref";
 
 export interface Project {
   id: number;

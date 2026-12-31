@@ -122,7 +122,7 @@ func (ts tsTypes) object(t *testing.T, where string, fields map[string]string, v
 
 func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	ts := readTypes(t)
-	if len(ts.interfaces["IssueDetail"]) != 22 || len(ts.unions["Status"]) != 4 {
+	if len(ts.interfaces["IssueDetail"]) != 22 || len(ts.unions["Status"]) != 5 {
 		t.Fatalf("types.ts was not understood: %v", ts)
 	}
 	e := newEnv(t, testLimit)
@@ -155,7 +155,7 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	}
 	check("labels", "Label[]", e.get("/api/projects/1/labels"))
 	check("new label", "Label", e.json("POST", "/api/projects/1/labels", `{"name":"dsp","colour":"#123456"}`))
-	check("changed label", "Label", e.json("PATCH", "/api/labels/11", `{"description":"신호 처리"}`))
+	check("changed label", "Label", e.json("PATCH", "/api/labels/8", `{"description":"신호 처리"}`))
 	check("new issue", "IssueDetail", e.json("POST", "/api/issues", `{"project_id":1,"title":"울림"}`))
 	check("new issue with a file", "IssueDetail", e.newIssueForm(
 		field("issue", `{"project_id":1,"title":"화면","body":"#1 ![](upload:1)","labels":["bug"]}`), file("화면.png", "x")))

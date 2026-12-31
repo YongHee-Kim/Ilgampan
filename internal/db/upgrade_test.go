@@ -72,7 +72,7 @@ func TestUpgradeFromVersion1(t *testing.T) {
 		`SELECT json_array(id, issue_id, author, agent_name, kind, body, verdict, review_id, created_at) FROM comments ORDER BY id`,
 		`SELECT json_array(id, comment_id, position, text, sets, mark, note) FROM checklist_items ORDER BY id`,
 		`SELECT json_array(id, issue_id, comment_id, set_name, version, filename, ext, mime_type, size_bytes, draft, created_at) FROM attachments ORDER BY id`,
-		`SELECT json_array(name, seq) FROM sqlite_sequence WHERE name <> 'labels' ORDER BY name`, // Ids are never used twice.
+		`SELECT json_array(name, seq) FROM sqlite_sequence WHERE name NOT IN ('labels', 'issue_events') ORDER BY name`, // Ids are never used twice.
 	}
 	before := [][]string{}
 	for _, q := range queries {
@@ -114,9 +114,21 @@ func TestUpgradeFromVersion1(t *testing.T) {
 		t.Errorf("inbox %v, want 1, 3 and 6", ids)
 	}
 
-	// Every project has the defaults, and grey labels for the others in use.
+	// Every project has the 10 defaults seeded by migration 2, plus grey labels for any others in use.
+	v2Defaults := []IssueLabel{
+		{Name: "accessibility", Colour: "#f143ab", Description: "Barrier affecting people with disabilities"},
+		{Name: "bug", Colour: "#d73a4a", Description: "Something isn't working"},
+		{Name: "documentation", Colour: "#0075ca", Description: "Improvements or additions to documentation"},
+		{Name: "duplicate", Colour: "#cfd3d7", Description: "This issue or pull request already exists"},
+		{Name: "enhancement", Colour: "#a2eeef", Description: "New feature or request"},
+		{Name: "good first issue", Colour: "#7057ff", Description: "Good for newcomers"},
+		{Name: "help wanted", Colour: "#008672", Description: "Extra attention is needed"},
+		{Name: "invalid", Colour: "#e4e669", Description: "This doesn't seem right"},
+		{Name: "question", Colour: "#d876e3", Description: "Further information is requested"},
+		{Name: "wontfix", Colour: "#ffffff", Description: "This will not be worked on"},
+	}
 	for project, others := range map[int64][]string{1: {"dsp", "ui", "음향"}, 3: {`a']" , [b`, "ui"}, 4: nil} {
-		want := slices.Clone(defaultLabels)
+		want := slices.Clone(v2Defaults)
 		for _, name := range others {
 			want = append(want, IssueLabel{Name: name, Colour: "#ededed"})
 		}

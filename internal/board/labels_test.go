@@ -78,8 +78,8 @@ func TestCreateLabel(t *testing.T) {
 	for _, l := range must[[]db.Label](t)(e.Labels(ctx, p.ID)) {
 		names = append(names, l.Name)
 	}
-	if want := []string{"accessibility", "bug", "documentation", "duplicate", "enhancement",
-		"good first issue", "help wanted", "invalid", "question", "wontfix"}; !slices.Equal(names, want) {
+	if want := []string{"bug", "documentation", "duplicate", "enhancement",
+		"invalid", "question", "wontfix"}; !slices.Equal(names, want) {
 		t.Errorf("a new project has the labels %q", names)
 	}
 
@@ -233,7 +233,7 @@ func TestUnknownLabels(t *testing.T) {
 	p, other := e.project("audio"), e.project("core")
 	must[db.Label](t)(e.CreateLabel(ctx, other.ID, db.IssueLabel{Name: "elsewhere", Colour: "#ededed"}))
 	id := e.issue().ID
-	const all = "Use: accessibility, bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix."
+	const all = "Use: bug, documentation, duplicate, enhancement, invalid, question, wontfix."
 	refused := func(text string) {
 		t.Helper()
 		e.events()
@@ -260,7 +260,7 @@ func TestUnknownLabels(t *testing.T) {
 
 	// A comma in a name must not look like the end of it.
 	must[db.Label](t)(e.UpdateLabel(ctx, e.label(p.ID, "bug").ID, db.LabelUpdate{Name: new("bug, big")}))
-	refused(`Use: accessibility, "bug, big", documentation,`)
+	refused(`Use: "bug, big", documentation,`)
 	for _, l := range must[[]db.Label](t)(e.Labels(ctx, p.ID)) {
 		if err := e.DeleteLabel(ctx, l.ID); err != nil {
 			t.Fatal(err)

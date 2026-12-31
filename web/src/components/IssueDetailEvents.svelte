@@ -24,6 +24,16 @@
         changed the status from {@render strong(statusText(event.old))} to {@render strong(statusText(event.new))}
       {:else if event.kind === "title"}
         changed the title from <del class="break-words">{event.old}</del> to {@render strong(event.new)}
+      {:else if event.kind === "body"}
+        edited the description
+      {:else if event.kind === "repo_ref"}
+        {#if !event.new}
+          cleared the branch/ref {@render strong(event.old)}
+        {:else if !event.old}
+          set the branch/ref to {@render strong(event.new)}
+        {:else}
+          changed the branch/ref from {@render strong(event.old)} to {@render strong(event.new)}
+        {/if}
       {:else if event.kind === "label_added"}
         added the label {@render strong(event.new)}
       {:else if event.kind === "label_removed"}

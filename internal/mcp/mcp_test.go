@@ -327,9 +327,9 @@ func TestListLimit(t *testing.T) {
 		count int
 		last  string
 	}{
-		{args{}, 20, "More exist. Raise limit (max 100) or filter."},
-		{args{"limit": 1}, 1, "More exist. Raise limit (max 100) or filter."},
-		{args{"limit": 5000}, 100, "More exist. Filter by project or status."},
+		{args{}, 20, "More exist. Use offset: 20 to see the next page, or filter."},
+		{args{"limit": 1}, 1, "More exist. Use offset: 1 to see the next page, or filter."},
+		{args{"limit": 5000}, 100, "More exist. Use offset: 100 to see the next page, or filter."},
 	} {
 		got := lines(c.a)
 		if len(got) != c.count+1 || got[c.count] != c.last || !strings.HasPrefix(got[0], "#101 ") {
@@ -808,11 +808,11 @@ func TestReplyLabelsAndAssignee(t *testing.T) {
 	// Updating assignee leaves labels alone; empty string clears assignee.
 	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Your turn", "assignee": "user"}, "Replied c4 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →user [proj:audio] Mix")
-	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "assignee": "", "labels": []string{"documentation", "help wanted"}},
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "assignee": "", "labels": []string{"documentation", "wontfix"}},
 		"Replied c5 to #1 [proj:audio] [open]")
-	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,help wanted]")
+	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,wontfix]")
 
-	const seeded = `This project has no label "nope". Use: accessibility, bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix.`
+	const seeded = `This project has no label "nope". Use: bug, documentation, duplicate, enhancement, invalid, question, wontfix.`
 	e.wantError("create_issue", args{"project": "audio", "title": "Bad", "labels": []string{"nope"}}, seeded)
 	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "labels": []string{"nope"}, "assignee": "agent"}, seeded)
 	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "assignee": "human"}, "The assignee must be user or agent.")
@@ -820,10 +820,10 @@ func TestReplyLabelsAndAssignee(t *testing.T) {
 	// After adding a custom label, the error lists it too.
 	e.label("audio-dsp")
 	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Bad", "labels": []string{"nope"}},
-		`This project has no label "nope". Use: accessibility, audio-dsp, bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix.`)
+		`This project has no label "nope". Use: audio-dsp, bug, documentation, duplicate, enhancement, invalid, question, wontfix.`)
 
 	// Failed replies changed nothing and wrote no comments.
-	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,help wanted]")
+	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,wontfix]")
 	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 5}, "#1 [open] [proj:audio]\nTitle: Mix\nNo new comments.")
 }
 
@@ -1021,7 +1021,14 @@ func TestListSearchLabelOffset(t *testing.T) {
 		"#3 [open] [proj:audio] Piano sustain [bug,enhancement]",
 		"#1 [open] [proj:audio] Piano attack [bug]",
 	}, "\n"))
+	// Title matches rank ahead of body-only matches, and #N / N finds the issue number.
 	e.want("list_issues", args{"q": "Hall"}, "#2 [open] [proj:audio] Reverb tail [enhancement]")
+	e.want("list_issues", args{"q": "#2"}, "#2 [open] [proj:audio] Reverb tail [enhancement]")
+	e.want("list_issues", args{"q": "2"}, "#2 [open] [proj:audio] Reverb tail [enhancement]")
+
+	// Unknown label with a project returns an actionable error.
+	e.wantError("list_issues", args{"project": "audio", "label": "nope"},
+		`This project has no label "nope". Use: bug, documentation, duplicate, enhancement, invalid, question, wontfix.`)
 
 	// Filter by label.
 	e.want("list_issues", args{"label": "bug"}, strings.Join([]string{
@@ -1031,7 +1038,7 @@ func TestListSearchLabelOffset(t *testing.T) {
 	e.want("list_issues", args{"label": "enhancement", "q": "Piano"}, "#3 [open] [proj:audio] Piano sustain [bug,enhancement]")
 
 	// Offset pagination.
-	e.want("list_issues", args{"limit": 1, "offset": 1}, "#2 [open] [proj:audio] Reverb tail [enhancement]\nMore exist. Raise limit (max 100) or filter.")
+	e.want("list_issues", args{"limit": 1, "offset": 1}, "#2 [open] [proj:audio] Reverb tail [enhancement]\nMore exist. Use offset: 2 to see the next page, or filter.")
 	e.want("list_issues", args{"limit": 1, "offset": 2}, "#1 [open] [proj:audio] Piano attack [bug]")
 	e.want("list_issues", args{"offset": 5}, "No issues.")
 	e.wantError("list_issues", args{"offset": -1}, "The offset can't be negative.")
@@ -1041,7 +1048,17 @@ func TestUpdateIssue(t *testing.T) {
 	e := newEnv(t)
 	e.want("create_issue", args{"project": "audio", "title": "Draft plan", "body": "Initial body", "repo_ref": "main"}, "Created #1 [open] [proj:audio]")
 
-	// Agent can update its own issue's title, body, and repo_ref.
+	// Body edit without expected_body is refused when body is non-empty.
+	e.wantError("update_issue", args{
+		"project": "audio", "number": 1, "body": "Blind overwrite",
+	}, "Provide expected_body when updating an existing description so concurrent edits aren't overwritten.")
+
+	// Clearing a non-empty body is refused.
+	e.wantError("update_issue", args{
+		"project": "audio", "number": 1, "body": "", "expected_body": "Initial body",
+	}, "The description can't be cleared with update_issue.")
+
+	// Agent can update its own issue's title, body, and repo_ref with expected_body.
 	e.want("update_issue", args{
 		"project": "audio", "number": 1,
 		"title": "Updated plan", "body": "Refined body", "repo_ref": "feat/plan",
@@ -1053,6 +1070,15 @@ func TestUpdateIssue(t *testing.T) {
 	e.wantError("update_issue", args{
 		"project": "audio", "number": 1, "body": "Conflict", "expected_body": "Initial body",
 	}, "The description has changed since you read it. Look at the new one before you change it.")
+
+	// Title and body edits are refused while in review or closed, while repo_ref stays editable.
+	e.want("post_review", args{"project": "audio", "number": 1, "summary": "Ready"}, "Posted review c1 on #1 [proj:audio] [review]")
+	e.wantError("update_issue", args{
+		"project": "audio", "number": 1, "title": "Changed in review",
+	}, "Title and body can't be edited while the issue is in review or closed. You can still update repo_ref.")
+	e.want("update_issue", args{
+		"project": "audio", "number": 1, "repo_ref": "feat/plan-v2",
+	}, "Updated #1 [review] [proj:audio]")
 
 	// Human-authored issues cannot be edited by an agent.
 	if _, err := e.b.CreateIssue(t.Context(), board.NewIssue{ProjectID: e.audio.ID, Title: "Human issue", Body: "Hands off"}); err != nil {
@@ -1066,24 +1092,41 @@ func TestUpdateIssue(t *testing.T) {
 func TestAgentInboxAndSelfClose(t *testing.T) {
 	e := newEnv(t)
 
-	// Agent-created open issue assigned to agent appears in the inbox (#44).
+	// Agent-created open issue assigned to agent appears in the inbox (#44), even after an agent comment.
 	e.want("create_issue", args{"project": "audio", "title": "Self-assigned task", "assignee": "agent"}, "Created #1 [open] [proj:audio]")
 	e.want("list_issues", args{"inbox": true}, "#1 [open] →agent [proj:audio] Self-assigned task")
-
-	// Unassigned or user-assigned agent-created issues do NOT appear in the inbox.
-	e.want("create_issue", args{"project": "audio", "title": "For human", "assignee": "user"}, "Created #2 [open] [proj:audio]")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Plan notes"}, "Replied c1 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{"inbox": true}, "#1 [open] →agent [proj:audio] Self-assigned task")
 
-	// Claiming #1 removes it from the inbox.
-	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Claiming", "status": "in_progress"}, "Replied c1 to #1 [proj:audio] [in_progress]")
+	// User-assigned agent-created issue does NOT appear in the inbox, and an agent cannot close it (#45).
+	e.want("create_issue", args{"project": "audio", "title": "For human", "assignee": "user"}, "Created #2 [open] [proj:audio]")
+	e.want("list_issues", args{"inbox": true}, "#1 [open] →agent [proj:audio] Self-assigned task")
+	e.wantError("reply_issue", args{"project": "audio", "number": 2, "body": "Closing", "status": "closed"},
+		"This issue is assigned to the user, so an agent can't close it.")
+
+	// Claiming #1 (setting status=in_progress) removes it from the inbox.
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Claiming", "status": "in_progress"}, "Replied c2 to #1 [proj:audio] [in_progress]")
 	e.want("list_issues", args{"inbox": true}, "No issues.")
 
-	// Agent can close an agent-created issue that has never been in review (#45).
-	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "status": "closed"}, "Replied c2 to #1 [proj:audio] [closed]")
+	// If the user posts a comment, the agent cannot close until replying first.
+	e.note(1, "Wait, hold on")
+	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Closing anyway", "status": "closed"},
+		"The user wrote the latest comment on this issue. Reply first instead of closing it.")
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Addressed your comment"}, "Replied c4 to #1 [proj:audio] [in_progress]")
+
+	// Agent can now close an agent-created issue that has never been in review (#45).
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "status": "closed"}, "Replied c5 to #1 [proj:audio] [closed]")
+
+	// If the user reopens it, the agent cannot close it again.
+	if _, err := e.b.UpdateIssue(t.Context(), 1, board.IssueEdit{IssueUpdate: db.IssueUpdate{Status: new(db.StatusOpen)}}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Re-closing", "status": "closed"},
+		"The user reopened this issue, so only the user can close it.")
 
 	// Once an agent-created issue enters review (even after a red verdict), the agent cannot self-close without an amber verdict.
-	e.want("post_review", args{"project": "audio", "number": 2, "summary": "Please check"}, "Posted review c3 on #2 [proj:audio] [review]")
-	e.verdict(2, board.NewVerdict{ReviewID: 3, Verdict: db.VerdictRed, Body: "Needs changes"})
+	e.want("post_review", args{"project": "audio", "number": 2, "summary": "Please check"}, "Posted review c6 on #2 [proj:audio] [review]")
+	e.verdict(2, board.NewVerdict{ReviewID: 6, Verdict: db.VerdictRed, Body: "Needs changes"})
 	e.wantError("reply_issue", args{"project": "audio", "number": 2, "body": "Closing", "status": "closed"},
 		"Only the user can close this issue. An agent may close one only after an amber verdict on its latest review, or if an agent created it and it has never been in review.")
 
