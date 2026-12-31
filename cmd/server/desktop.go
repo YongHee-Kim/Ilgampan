@@ -267,9 +267,10 @@ func hashFromArgs(args []string) string {
 	return ""
 }
 
-// setupDesktopNotifications registers the per-user ilgampan:// URI protocol so
-// clicking a Windows toast notification launches Ilgampan.exe --open <uri>,
-// which hands off to the running window via SingleInstance.
+// setupDesktopNotifications registers the per-user ilgampan:// URI protocol and
+// AppUserModelId metadata (without CustomActivator, so Windows honors
+// activationType="protocol" and launches Ilgampan.exe --open <uri>, which
+// hands off to the running window via SingleInstance).
 func setupDesktopNotifications(icon []byte) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -287,11 +288,20 @@ func setupDesktopNotifications(icon []byte) error {
 			}
 		}
 	}
-	return wintoast.SetAppData(wintoast.AppData{
-		AppID:         "Ilgampan",
-		IconPath:      iconPath,
-		ActivationExe: exe,
-	})
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\AppUserModelId\Ilgampan`, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	if err := key.SetStringValue("DisplayName", "Ilgampan"); err != nil {
+		return err
+	}
+	if iconPath != "" {
+		_ = key.SetStringValue("IconUri", iconPath)
+	}
+	// Remove any legacy CustomActivator value so Windows uses protocol activation.
+	_ = key.DeleteValue("CustomActivator")
+	return nil
 }
 
 func registerProtocolHandler(exePath string) error {
