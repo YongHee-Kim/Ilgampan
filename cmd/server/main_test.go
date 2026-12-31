@@ -73,6 +73,9 @@ func TestListen(t *testing.T) {
 }
 
 func TestListenNoticesProgramOnAllAddresses(t *testing.T) {
+	if os.Getenv("ILGAMPAN_TEST_WILDCARD") != "1" {
+		t.Skip("set ILGAMPAN_TEST_WILDCARD=1 to run (binding 0.0.0.0 triggers Windows Firewall prompts for temp test binaries)")
+	}
 	other, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
