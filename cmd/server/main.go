@@ -62,7 +62,7 @@ func parseFlags(args []string) (options, error) {
 	var o options
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
 	flags.IntVar(&o.port, "port", 48080, "port on 127.0.0.1")
-	flags.StringVar(&o.data, "data", "", "full path of the data folder (default: \"data\" beside the program)")
+	flags.StringVar(&o.data, "data", "", `full path of the data folder (default: %LOCALAPPDATA%\Ilgampan)`)
 	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
 	flags.BoolVar(&o.noWindow, "no-window", false, "run without opening a window")
 	if err := flags.Parse(filtered); err != nil {
@@ -179,11 +179,7 @@ func resolveDataDir(data string) (string, error) {
 	if cfg, err := loadConfig(); err == nil && cfg.DataDir != "" && filepath.IsAbs(cfg.DataDir) {
 		return filepath.Clean(cfg.DataDir), nil
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("finding the program's folder: %w", err)
-	}
-	return filepath.Join(filepath.Dir(exe), "data"), nil
+	return defaultDataDir()
 }
 
 // Windows error codes that the syscall package doesn't name.

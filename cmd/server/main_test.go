@@ -21,11 +21,9 @@ import (
 )
 
 func TestDataFolderIgnoresWorkingDirectory(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(filepath.Dir(exe), "data")
+	localAppData := t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	want := filepath.Join(localAppData, "Ilgampan")
 	for range 2 {
 		if got, err := resolveDataDir(""); err != nil || got != want {
 			t.Errorf("got %q, %v; want %q", got, err, want)

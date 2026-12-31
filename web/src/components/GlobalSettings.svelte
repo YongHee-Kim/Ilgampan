@@ -181,7 +181,7 @@
       {#if settings.restart_required}
         <p class="mb-3 rounded-md border border-status-review bg-status-review-soft px-3 py-2 text-xs text-status-review" role="status">
           New data folder saved (<span class="font-mono">{settings.configured_data_dir || settings.default_data_dir}</span>). Restart
-          <code class="font-mono">board.exe</code> to start using it.
+          <code class="font-mono">Ilgampan.exe</code> to start using it.
         </p>
       {/if}
 
@@ -326,7 +326,7 @@
           </dd>
         </div>
       </dl>
-      <p class="mb-4 text-xs text-muted">Restart <code class="font-mono">board.exe</code> to start using the new data folder.</p>
+      <p class="mb-4 text-xs text-muted">Restart <code class="font-mono">Ilgampan.exe</code> to start using the new data folder.</p>
       <div class="flex justify-end">
         <button type="button" class={primaryClass} onclick={() => (showDialog = false)}>Done</button>
       </div>

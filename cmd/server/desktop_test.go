@@ -60,6 +60,7 @@ func TestIsExternalWebURL(t *testing.T) {
 }
 
 func TestMigrationManagerCopiesWithoutDeletingSource(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	src := t.TempDir()
 	dst := filepath.Join(t.TempDir(), "migrated")
 

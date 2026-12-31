@@ -18,39 +18,53 @@ import (
 	"ilgampan/internal/board"
 )
 
-// boardConfig is stored in board.json beside the executable.
-type boardConfig struct {
+// appConfig is stored in %LOCALAPPDATA%\Ilgampan\settings.json.
+type appConfig struct {
 	DataDir string `json:"data_dir,omitempty"`
 }
 
-func configPath() (string, error) {
+func defaultDataDir() (string, error) {
+	if local := os.Getenv("LOCALAPPDATA"); local != "" && filepath.IsAbs(local) {
+		return filepath.Join(filepath.Clean(local), "Ilgampan"), nil
+	}
+	if cache, err := os.UserCacheDir(); err == nil && cache != "" {
+		return filepath.Join(filepath.Clean(cache), "Ilgampan"), nil
+	}
 	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("finding the default data folder: %w", err)
+	}
+	return filepath.Join(filepath.Dir(exe), "data"), nil
+}
+
+func configPath() (string, error) {
+	dir, err := defaultDataDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(exe), "board.json"), nil
+	return filepath.Join(dir, "settings.json"), nil
 }
 
-func loadConfig() (boardConfig, error) {
+func loadConfig() (appConfig, error) {
 	p, err := configPath()
 	if err != nil {
-		return boardConfig{}, err
+		return appConfig{}, err
 	}
 	raw, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return boardConfig{}, nil
+		return appConfig{}, nil
 	}
 	if err != nil {
-		return boardConfig{}, err
+		return appConfig{}, err
 	}
-	var cfg boardConfig
+	var cfg appConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return boardConfig{}, err
+		return appConfig{}, err
 	}
 	return cfg, nil
 }
 
-func saveConfig(cfg boardConfig) error {
+func saveConfig(cfg appConfig) error {
 	p, err := configPath()
 	if err != nil {
 		return err
@@ -60,6 +74,9 @@ func saveConfig(cfg boardConfig) error {
 			return err
 		}
 		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -237,7 +254,7 @@ func (m *migrationManager) runCopy(srcDir, destDir string, resetToDefault bool) 
 	if resetToDefault {
 		cfgDir = ""
 	}
-	if err := saveConfig(boardConfig{DataDir: cfgDir}); err != nil {
+	if err := saveConfig(appConfig{DataDir: cfgDir}); err != nil {
 		fail(fmt.Errorf("saving new data folder setting: %w", err))
 		return
 	}
@@ -356,7 +373,7 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 					return
 				}
 			}
-			if err := saveConfig(boardConfig{DataDir: dir}); err != nil {
+			if err := saveConfig(appConfig{DataDir: dir}); err != nil {
 				writeSettingsError(w, http.StatusInternalServerError, "Could not save settings: "+err.Error())
 				return
 			}
@@ -396,8 +413,8 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 			}
 			dest := strings.TrimSpace(in.DataDir)
 			if in.Reset {
-				if exe, err := os.Executable(); err == nil {
-					dest = filepath.Join(filepath.Dir(exe), "data")
+				if def, err := defaultDataDir(); err == nil {
+					dest = def
 				}
 			}
 			st, err := migrator.start(activeDataDir, dest, in.Reset)
@@ -500,8 +517,8 @@ func settingsRoutes(b *board.Board, activeDataDir string, overriddenByFlag bool,
 func buildSettingsResponse(ctx context.Context, b *board.Board, activeDataDir string, overriddenByFlag bool) (settingsResponse, error) {
 	cfg, _ := loadConfig()
 	defDir := activeDataDir
-	if exe, err := os.Executable(); err == nil {
-		defDir = filepath.Join(filepath.Dir(exe), "data")
+	if def, err := defaultDataDir(); err == nil {
+		defDir = def
 	}
 	wantDir := defDir
 	if cfg.DataDir != "" {

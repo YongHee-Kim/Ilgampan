@@ -7,7 +7,7 @@ Needs Go and Node. In PowerShell, from the repository folder:
 ```powershell
 npm --prefix web ci
 npm --prefix web run build
-& "C:\Program Files\Go\bin\go.exe" build -o board.exe ./cmd/server
+& "C:\Program Files\Go\bin\go.exe" build -o Ilgampan.exe ./cmd/server
 ```
 
 Run the last two lines again after any change to the code. Stop the board first, because Windows can't replace a running program.
@@ -15,22 +15,22 @@ Run the last two lines again after any change to the code. Stop the board first,
 ## Start and Stop It
 
 ```powershell
-.\board.exe
+.\Ilgampan.exe
 ```
 
-`board.exe` starts the local server on <http://127.0.0.1:48080> and opens the board in its own window:
+`Ilgampan.exe` starts the local server on <http://127.0.0.1:48080> and opens the board in its own window:
 
 * **System tray:** closing the window hides it in the system tray so agents can still reach the board. Click the tray icon (or right-click → **Open Board**) to bring it back, or choose **Quit** from the tray menu to stop the server.
-* **Single instance:** starting `board.exe` again brings the already-open window to the front.
+* **Single instance:** starting `Ilgampan.exe` again brings the already-open window to the front.
 * **Notifications:** Windows shows a notification when an agent posts a review; clicking it opens that issue.
-* **Browser & headless mode:** <http://127.0.0.1:48080> still works in any browser, and `board.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
+* **Browser & headless mode:** <http://127.0.0.1:48080> still works in any browser, and `Ilgampan.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
 
 Only this PC can reach the board. Unposted answers are stored per browser/window, so drafts written in the standalone window don't appear in a browser tab (and drafts at `localhost:48080` don't appear at `127.0.0.1:48080`).
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `--port` | 48080 | Port on 127.0.0.1 |
-| `--data` | `data` beside the program | Full path of the folder for the database and media |
+| `--data` | `%LOCALAPPDATA%\Ilgampan` | Full path of the folder for the database and media |
 | `--max-upload-mb` | 100 | Largest size of one file |
 | `--no-window` | false | Run without opening a window or tray icon |
 
@@ -77,7 +77,7 @@ Press `?` on the page for all keyboard shortcuts.
 
 ## Where Files Are Saved & Backups
 
-Everything lives in the data folder (`data/` beside `board.exe` by default, or the path passed to `--data`):
+Everything lives in the data folder (`%LOCALAPPDATA%\Ilgampan` by default, or the path chosen in **Board settings** / passed to `--data`):
 
 * **`board.db`** — SQLite database holding projects, issues, comments, checklists, and attachment records.
 * **`media/<issue-id>/<attachment-id>.<ext>`** — all uploaded media files and attachments (images, audio, video, and other files), whether uploaded from the UI or attached by an agent.
