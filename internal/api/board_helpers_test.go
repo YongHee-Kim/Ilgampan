@@ -30,6 +30,7 @@ type env struct {
 	db      *db.DB
 	srv     *httptest.Server
 	media   string       // The media folder
+	players string       // The folder of the web players, which doesn't exist at first
 	running atomic.Int32 // Requests being handled
 }
 
@@ -38,6 +39,7 @@ func newEnv(t *testing.T, limit int64) *env {
 	e := &env{t: t}
 	dir := t.TempDir()
 	e.media = filepath.Join(dir, "media")
+	e.players = filepath.Join(dir, "players")
 	var err error
 	if e.db, err = db.Open(t.Context(), filepath.Join(dir, "board.db"), time.Now); err != nil {
 		t.Fatal(err)
@@ -51,7 +53,7 @@ func newEnv(t *testing.T, limit int64) *env {
 	t.Cleanup(func() { e.board.Close() })
 
 	e.srv = httptest.NewUnstartedServer(nil)
-	inner := New(Config{Port: e.srv.Listener.Addr().(*net.TCPAddr).Port, Page: builtPage, Events: hub}, BoardRoutes(e.board))
+	inner := New(Config{Port: e.srv.Listener.Addr().(*net.TCPAddr).Port, Page: builtPage, Events: hub}, BoardRoutes(e.board), PlayerRoutes(dir))
 	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.running.Add(1)
 		defer e.running.Add(-1)

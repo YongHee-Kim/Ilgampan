@@ -136,6 +136,7 @@ func newHandler(ln net.Listener, b *board.Board, hub *events.Hub, dataDir string
 			Events: hub,
 		},
 		api.BoardRoutes(b),
+		api.PlayerRoutes(dataDir),
 		mcp.Routes(b),
 		settingsRoutes(b, dataDir, overriddenByFlag, pickFolder),
 	)

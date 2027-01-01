@@ -126,7 +126,7 @@ Issue #5 is the one being approved in the first clip.
 
 * [User guide](docs/user-guide.md): options, settings, reviews, shortcuts and backups
 * [API contract](docs/api-contract.md): the REST API and live events
-* [Web player contract](docs/web-player-contract.md): a draft for playing other file formats, not built yet
+* [Web player contract](docs/web-player-contract.md): how to add a player for other file formats, such as sheet music
 * [Development plan](docs/development-plan-local-ai-issue-board.md): design and decisions
 
 **Built with** Go, SQLite, Svelte, Tailwind CSS and Wails.

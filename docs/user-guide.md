@@ -75,6 +75,14 @@ The board must be running when an agent uses it. No separate skill installation 
 
 Press `?` on the page for all keyboard shortcuts.
 
+## Web Players
+
+A web player lets the board play other kinds of files, with the same seek bar, keys and timestamps as sound. Without one, such files are downloads.
+
+* **To install one,** copy its folder into `players` in the data folder, for example `players/akbo`. It works from the next issue you open, without a restart. To remove it, delete the folder.
+* A player can do everything on the board that you can, so install only players that you trust.
+* **[Akbo](web-player-contract.md)** plays sheets and MIDI files (`.akbo`, `.mml`, `.mid`, `.midi`). In the AkboPlayer repository, `python tools/build_web.py --install <data folder>` builds and installs it. It always sounds like the version it was built from, so attach WAV or FLAC files to judge a change of the sound itself.
+
 ## Where Files Are Saved & Backups
 
 Everything lives in the data folder (`%LOCALAPPDATA%\Ilgampan` by default, or the path chosen in **Board settings** / passed to `--data`):
@@ -82,6 +90,7 @@ Everything lives in the data folder (`%LOCALAPPDATA%\Ilgampan` by default, or th
 * **`board.db`** — SQLite database holding projects, issues, comments, checklists, and attachment records.
 * **`media/<issue-id>/<attachment-id>.<ext>`** — all uploaded media files and attachments (images, audio, video, and other files), whether uploaded from the UI or attached by an agent.
 * **`orphans/`** — any unreferenced files found in `media/` on startup are moved here rather than deleted.
+* **`players/<name>/`** — web players, which play files that browsers can't, such as sheet music. See below.
 * **`webview/`** — WebView2 browser storage (drafts and UI state) for the standalone window.
 
 To back up the board, stop it first, then copy the whole data folder. The database and the media belong together. Git ignores the default `data/` folder, so committing the repository doesn't back it up.

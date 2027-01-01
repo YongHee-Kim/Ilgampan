@@ -148,6 +148,8 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 		check(path, tsType, r)
 	}
 
+	e.install("akbo", "player.json", akboJSON)
+	check("a player", "WebPlayer[]", e.get("/api/players"))
 	check("new project", "Project", e.json("POST", "/api/projects", `{"slug":"audio","name":"오디오"}`))
 	check("changed project", "Project", e.json("PATCH", "/api/projects/1", `{"repo_tag":"engine"}`))
 	if r := e.get("/api/refs?project_id=1&numbers=1"); r.status != 200 || strings.TrimSpace(string(r.body)) != "[]" {

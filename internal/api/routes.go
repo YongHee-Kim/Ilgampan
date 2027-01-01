@@ -41,10 +41,6 @@ func BoardRoutes(b *board.Board) func(*http.ServeMux) {
 		mux.HandleFunc("POST /api/issues/{id}/attachments", answer(http.StatusCreated, s.upload))
 		mux.HandleFunc("GET /api/refs", answer(http.StatusOK, s.listRefs))
 		mux.HandleFunc("GET /api/media/{id}", s.serveMedia)
-		// Until web players exist. Remove this when registering the real route.
-		mux.HandleFunc("GET /api/players", answer(http.StatusOK, func(*http.Request) (any, error) {
-			return []struct{}{}, nil
-		}))
 	}
 }
 

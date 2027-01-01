@@ -116,7 +116,8 @@ interface WebPlayer {
 | `POST /api/issues/{id}/attachments` | Multipart: `file`, `draft?` (`1`), `set?`, `version?` | `Attachment` |
 | `GET /api/refs` | `project_id` and `numbers=1,2,3` (up to 100), or `q` and `project_id?` | `IssueRef[]` |
 | `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
-| `GET /api/players` | | `WebPlayer[]` |
+| `GET /api/players` | | `WebPlayer[]`, by folder, read from the data folder each time |
+| `GET` or `HEAD /players/{folder}/{file}` | | A file of a web player |
 | `GET /api/events` | | SSE stream |
 | `GET /api/health` | | `{"status": "ok", "max_file_bytes": 104857600}` |
 

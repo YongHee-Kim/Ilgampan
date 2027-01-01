@@ -1,10 +1,10 @@
 <script lang="ts">
   // One file that isn't compared with another.
   import type { Attachment } from "../lib/types";
-  import MediaPreviewDownload from "./MediaPreviewDownload.svelte";
   import MediaPreviewFullSize from "./MediaPreviewFullSize.svelte";
   import MediaPreviewPlayer from "./MediaPreviewPlayer.svelte";
   import MediaPreviewProblem from "./MediaPreviewProblem.svelte";
+  import WebPlayer from "./WebPlayer.svelte";
 
   interface Props {
     attachment: Attachment;
@@ -46,15 +46,14 @@
     {#key attachment.id}
       <MediaPreviewPlayer {attachment} {label} onfailed={() => (failedId = attachment.id)} />
     {/key}
-  {:else}
-    <!-- T11: if a web player takes this extension, show it here. Without one, show this link. -->
+  {:else if failed}
     <p>
       {#if attachment.version}<span class="mr-1">{attachment.version}:</span>{/if}
-      {#if failed}
-        <MediaPreviewProblem {attachment} onback={() => (failedId = null)} />
-      {:else}
-        <MediaPreviewDownload {attachment} />
-      {/if}
+      <MediaPreviewProblem {attachment} onback={() => (failedId = null)} />
     </p>
+  {:else}
+    {#key attachment.id}
+      <WebPlayer {attachment} />
+    {/key}
   {/if}
 </div>
