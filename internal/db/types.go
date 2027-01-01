@@ -294,17 +294,19 @@ type ReviewState struct {
 
 // Attachment is the record of a media file.
 type Attachment struct {
-	ID        int64
-	IssueID   int64
-	CommentID *int64 // Nil for a draft, or if it belongs to the issue body
-	Set       string // Set and Version are both empty or both filled
-	Version   string
-	Filename  string // Original name, for display only
-	Ext       string // Lowercase, with the dot
-	MimeType  string
-	SizeBytes int64
-	Draft     bool
-	CreatedAt time.Time
+	ID          int64
+	IssueID     int64
+	IssueNumber int64
+	ProjectSlug string
+	CommentID   *int64 // Nil for a draft, or if it belongs to the issue body
+	Set         string // Set and Version are both empty or both filled
+	Version     string
+	Filename    string // Original name, for display only
+	Ext         string // Lowercase, with the dot
+	MimeType    string
+	SizeBytes   int64
+	Draft       bool
+	CreatedAt   time.Time
 }
 
 // NewAttachment holds the values for [Writer.AddAttachment].

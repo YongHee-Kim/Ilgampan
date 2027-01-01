@@ -256,7 +256,7 @@ c1 @agent:claude (review_request): Strings now swing.
   check 2: One sound
   check 3: No hiss
   check 4: Loud`
-	media := "\nMedia: " + e.media + `1\`
+	media := "\nMedia: " + e.media + `audio\1\`
 	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [review] "+head+body+media+review)
 	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 1}, "#1 [review] "+head+"\nNo new comments.")
 	e.want("list_issues", args{"inbox": true}, "No issues.")
@@ -349,7 +349,7 @@ func TestOmittedAndIssueFiles(t *testing.T) {
 	for i := range 11 {
 		e.note(1, fmt.Sprint("Note ", i+1))
 	}
-	head := "#1 [open] [proj:audio]\nTitle: Echo\nBody: Why\nMedia: " + e.media + "1\\\n  1.png \"ref.png\""
+	head := "#1 [open] [proj:audio]\nTitle: Echo\nBody: Why\nMedia: " + e.media + "audio\\1\\\n  1.png \"ref.png\""
 	notes := func(from, to int) (s string) {
 		for i := from; i <= to; i++ {
 			s += fmt.Sprintf("\nc%d @human (note): Note %d", i, i)
@@ -556,7 +556,7 @@ func TestForgedStructure(t *testing.T) {
 			fmt.Sprintf("#%d [in_progress] [proj:audio] [repo:r) %s]", d.Number, forged),
 			"Title: x " + forged,
 			"Body: x",
-			fmt.Sprintf(`Media: %s%d\`, e.media, d.ID),
+			fmt.Sprintf(`Media: %s%s\%d\`, e.media, d.ProjectSlug, d.Number),
 			fmt.Sprintf(`  %d.png "a' %s.png"`, id+1, forged),
 			fmt.Sprintf("c%d @agent:x__note____human (review_request): x", review.ID),
 			fmt.Sprintf(`  set "s': 9.wav=real %s": %d.wav="v 9.wav=real"`, forged, id),
@@ -591,7 +591,7 @@ func TestKorean(t *testing.T) {
 	}}, "Posted review c1 on #1 [proj:audio] [review] (2 attachments)")
 	e.want("list_issues", nil, "#1 [review] [proj:audio] 피아노 울림 [음향]")
 	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [review] [proj:audio]\nTitle: 피아노 울림\nBody: 소리가\n    짧다\nMedia: "+e.media+
-		"1\\\nc1 @agent:클로드 (review_request): 들어 보세요\n  set \"타건\": 1.wav=이전\n  2.mid \"악보.mid\"")
+		"audio\\1\\\nc1 @agent:클로드 (review_request): 들어 보세요\n  set \"타건\": 1.wav=이전\n  2.mid \"악보.mid\"")
 }
 
 func TestTwoAgents(t *testing.T) {

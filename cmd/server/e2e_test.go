@@ -370,7 +370,7 @@ func TestConversation(t *testing.T) {
 	// A new session of the agent finds the answer and opens the screenshot.
 	call = p.agent()
 	want(t, call("list_issues", object{"inbox": true}), "#1 [in_progress] [proj:audio] Give the piano an echo")
-	folder := filepath.Join(p.data, "media", "1") + `\`
+	folder := filepath.Join(p.data, "media", "audio", "1") + `\`
 	want(t, call("get_issue", object{"project": "audio", "number": 1, "since_comment": 1}), `#1 [in_progress] [proj:audio]
 Title: Give the piano an echo
 Media: `+folder+`

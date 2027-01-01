@@ -156,11 +156,12 @@ func (b *Board) IssueByNumber(ctx context.Context, projectSlug string, number in
 }
 
 func (b *Board) readIssue(ctx context.Context, r *db.Reader, id int64, cr CommentRange) (IssueDetail, error) {
-	d := IssueDetail{Attachments: []Attachment{}, MediaDir: b.mediaPath(id)}
+	d := IssueDetail{Attachments: []Attachment{}}
 	var err error
 	if d.Issue, err = getIssue(ctx, r, id); err != nil {
 		return IssueDetail{}, err
 	}
+	d.MediaDir = b.mediaPath(d.ProjectSlug, d.Number)
 	if d.Comments, err = r.ListComments(ctx, id, db.CommentFilter{AfterID: cr.AfterID}); err != nil {
 		return IssueDetail{}, err
 	}

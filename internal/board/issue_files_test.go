@@ -24,7 +24,7 @@ func TestDeleteIssue(t *testing.T) {
 	must[Posted](t)(e.postReview(ctx, id, AgentReview{Attachments: []LocalFile{{Path: e.file("a.wav", 5)}}, Checklist: []Criterion{{Text: "One"}}}))
 	e.verdict(id, db.VerdictRed)
 	draft := e.draft(id, "draft.png")
-	e.wantTree("1", "1/1.png", "2", "2/2.png", "2/3.wav", "2/4.wav", "2/5.png")
+	e.wantTree("audio", "audio/1", "audio/1/1.png", "audio/2", "audio/2/2.png", "audio/2/3.wav", "audio/2/4.wav", "audio/2/5.png")
 	project := e.get(id).ProjectID
 	e.events()
 
@@ -36,7 +36,7 @@ func TestDeleteIssue(t *testing.T) {
 		t.Errorf("event %+v", ev)
 	}
 	e.wantEvents("issue.deleted")
-	e.wantTree("1", "1/1.png")
+	e.wantTree("audio", "audio/1", "audio/1/1.png")
 	e.wantAgreement()
 	_, err := e.Issue(ctx, id, CommentRange{})
 	wantErr(t, err, KindNotFound, "no issue #2")
@@ -69,13 +69,13 @@ func TestDeleteIssueKeepsOtherFiles(t *testing.T) {
 	e.wantAgreement()
 	e.exec(`DROP TRIGGER fail`)
 
-	if err := os.WriteFile(filepath.Join(e.mediaDir, "1", "mine.txt"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(e.mediaDir, "audio", "1", "mine.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.DeleteIssue(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	e.wantTree("1", "1/mine.txt")
+	e.wantTree("audio", "audio/1", "audio/1/mine.txt")
 }
 
 func files(list ...NewFile) iter.Seq2[NewFile, error] {
@@ -115,7 +115,7 @@ func TestCreateIssueWithFiles(t *testing.T) {
 		}
 	}
 	e.wantEvents("issue.changed") // One event, when all of it can be read.
-	e.wantTree("1", "1/1.png", "1/2.txt", "1/3.wav")
+	e.wantTree("audio", "audio/1", "audio/1/1.png", "audio/1/2.txt", "audio/1/3.wav")
 	e.wantAgreement()
 
 	// Without files, the text is only text.

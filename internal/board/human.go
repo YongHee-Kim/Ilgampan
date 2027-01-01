@@ -71,27 +71,29 @@ func (b *Board) UpdateProject(ctx context.Context, id int64, u db.ProjectUpdate)
 // DeleteProject deletes a project with its issues and their files. A file that
 // is locked stays, and the next start moves it to the orphans folder.
 func (b *Board) DeleteProject(ctx context.Context, id int64) error {
-	var issueIDs []int64
+	var folders []string
 	var files []db.Attachment
 	err := b.update(ctx, func(w *db.Writer) error {
 		issues, err := w.ListIssues(ctx, db.IssueFilter{ProjectID: id})
 		if err != nil {
 			return err
 		}
+		var issueIDs []int64
 		for _, i := range issues {
 			issueIDs = append(issueIDs, i.ID)
+			folders = append(folders, folderName(i.ProjectSlug, i.Number))
 		}
 		if files, err = filesOf(ctx, w.Reader, issueIDs...); err != nil {
 			return err
 		}
-		issueIDs, err = w.DeleteProject(ctx, id)
+		_, err = w.DeleteProject(ctx, id)
 		return orNotFound(err, "There is no project %d.", id)
 	})
 	if err != nil {
 		return err
 	}
 	b.projectChanged(id)
-	b.removeFiles(files, issueIDs...)
+	b.removeFiles(files, folders...)
 	return nil
 }
 
@@ -113,7 +115,7 @@ func (b *Board) DeleteIssue(ctx context.Context, id int64) error {
 		return err
 	}
 	b.issueDeleted(issue.IssueSummary)
-	b.removeFiles(files, id)
+	b.removeFiles(files, folderName(issue.ProjectSlug, issue.Number))
 	return nil
 }
 
@@ -138,12 +140,12 @@ func filesOf(ctx context.Context, r *db.Reader, issueIDs ...int64) ([]db.Attachm
 
 // removeFiles removes the files of deleted issues. Call it only after the rows
 // are gone for good. A file that isn't in the list is left alone.
-func (b *Board) removeFiles(files []db.Attachment, issueIDs ...int64) {
+func (b *Board) removeFiles(files []db.Attachment, folders ...string) {
 	for _, a := range files {
 		b.discard(storedPath(a))
 	}
-	for _, id := range issueIDs {
-		b.removeIfEmpty(folderName(id))
+	for _, folder := range folders {
+		b.removeIfEmpty(folder)
 	}
 }
 

@@ -252,12 +252,13 @@ func (e *env) wantTree(want ...string) {
 func (e *env) wantAgreement() {
 	e.t.Helper()
 	ctx := context.Background()
-	want := []string{}
-	for issueID, ids := range must[map[int64][]int64](e.t)(e.d.AttachmentIDs(ctx)) {
-		want = append(want, folderName(issueID))
+	wantSet := map[string]bool{}
+	for _, ids := range must[map[int64][]int64](e.t)(e.d.AttachmentIDs(ctx)) {
 		for _, id := range ids {
 			a := must[db.Attachment](e.t)(e.d.GetAttachment(ctx, id))
-			want = append(want, filepath.ToSlash(storedPath(a)))
+			wantSet[a.ProjectSlug] = true
+			wantSet[filepath.ToSlash(folderName(a.ProjectSlug, a.IssueNumber))] = true
+			wantSet[filepath.ToSlash(storedPath(a))] = true
 			info, err := os.Stat(filepath.Join(e.mediaDir, storedPath(a)))
 			if err != nil {
 				e.t.Fatal(err)
@@ -266,6 +267,10 @@ func (e *env) wantAgreement() {
 				e.t.Fatalf("%s has %d bytes, but its row says %d", storedPath(a), info.Size(), a.SizeBytes)
 			}
 		}
+	}
+	want := make([]string, 0, len(wantSet))
+	for p := range wantSet {
+		want = append(want, p)
 	}
 	got := e.tree()
 	slices.Sort(got)

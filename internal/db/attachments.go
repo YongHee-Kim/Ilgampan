@@ -8,13 +8,15 @@ import (
 )
 
 const selectAttachments = `
-	SELECT id, issue_id, comment_id, set_name, version, filename, ext, mime_type,
-		size_bytes, draft, created_at
-	FROM attachments`
+	SELECT a.id, a.issue_id, i.number, p.slug, a.comment_id, a.set_name, a.version,
+		a.filename, a.ext, a.mime_type, a.size_bytes, a.draft, a.created_at
+	FROM attachments a
+	JOIN issues i ON i.id = a.issue_id
+	JOIN projects p ON p.id = i.project_id`
 
 func scanAttachment(r row) (Attachment, error) {
 	var a Attachment
-	err := r.Scan(&a.ID, &a.IssueID, &a.CommentID, &a.Set, &a.Version, &a.Filename, &a.Ext,
+	err := r.Scan(&a.ID, &a.IssueID, &a.IssueNumber, &a.ProjectSlug, &a.CommentID, &a.Set, &a.Version, &a.Filename, &a.Ext,
 		&a.MimeType, &a.SizeBytes, &a.Draft, timeColumn{&a.CreatedAt})
 	return a, err
 }
@@ -22,7 +24,7 @@ func scanAttachment(r row) (Attachment, error) {
 // ListAttachments returns the attachments of an issue by id, without drafts.
 func (r *Reader) ListAttachments(ctx context.Context, issueID int64) ([]Attachment, error) {
 	rows, err := r.q.QueryContext(ctx, selectAttachments+`
-		WHERE issue_id = ? AND draft = 0 ORDER BY id`, issueID)
+		WHERE a.issue_id = ? AND a.draft = 0 ORDER BY a.id`, issueID)
 	attachments, err := collect(rows, err, scanAttachment)
 	return attachments, wrap(err, "list attachments of issue %d", issueID)
 }
@@ -30,7 +32,7 @@ func (r *Reader) ListAttachments(ctx context.Context, issueID int64) ([]Attachme
 // ListDraftsBefore returns the drafts created before t, by id.
 func (r *Reader) ListDraftsBefore(ctx context.Context, t time.Time) ([]Attachment, error) {
 	rows, err := r.q.QueryContext(ctx, selectAttachments+`
-		WHERE draft = 1 AND created_at < ? ORDER BY id`, formatTime(t))
+		WHERE a.draft = 1 AND a.created_at < ? ORDER BY a.id`, formatTime(t))
 	drafts, err := collect(rows, err, scanAttachment)
 	return drafts, wrap(err, "list old drafts")
 }
@@ -55,7 +57,7 @@ func (r *Reader) AttachmentIDs(ctx context.Context) (map[int64][]int64, error) {
 
 // GetAttachment returns an attachment, which may be a draft, or [ErrNotFound].
 func (r *Reader) GetAttachment(ctx context.Context, id int64) (Attachment, error) {
-	a, err := scanAttachment(r.q.QueryRowContext(ctx, selectAttachments+` WHERE id = ?`, id))
+	a, err := scanAttachment(r.q.QueryRowContext(ctx, selectAttachments+` WHERE a.id = ?`, id))
 	return a, wrap(err, "attachment %d", id)
 }
 

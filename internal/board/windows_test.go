@@ -217,24 +217,24 @@ func TestCleanUp(t *testing.T) {
 
 	// Exactly 24 hours isn't older than 24 hours.
 	e.reopen()
-	e.wantTree("1", "1/1.png", "1/2.png", "1/3.wav")
+	e.wantTree("audio", "audio/1", "audio/1/1.png", "audio/1/2.png", "audio/1/3.wav")
 	e.advance(time.Second)
 
 	e.plant(tempName)
-	e.plant(`1\3.png`) // The id exists, but not with this extension.
-	e.plant(`1\77.wav`)
-	e.plant(`1\78`)
+	e.plant(`audio\1\3.png`) // The id exists, but not with this extension.
+	e.plant(`audio\1\77.wav`)
+	e.plant(`audio\1\78`)
 	e.plant(`55\5.wav`)
 	// Things that the board never makes, so it must leave them alone.
 	e.plant("notes.txt")
-	e.plant(`1\mine.wav`)
-	e.plant(`1\sub\5.wav`)
+	e.plant(`audio\1\mine.wav`)
+	e.plant(`audio\1\sub\5.wav`)
 	e.plant(`66\holiday.jpg`)
 	e.plant(`photos\1.jpg`)
 	e.reopen()
-	e.wantTree("1", "1/2.png", "1/3.wav", "1/mine.wav", "1/sub", "1/sub/5.wav",
-		"66", "66/holiday.jpg", "notes.txt", "photos", "photos/1.jpg")
-	e.wantOrphans("1/3.png", "1/77.wav", "1/78", "55/5.wav")
+	e.wantTree("66", "66/holiday.jpg", "audio", "audio/1", "audio/1/2.png", "audio/1/3.wav", "audio/1/mine.wav", "audio/1/sub", "audio/1/sub/5.wav",
+		"notes.txt", "photos", "photos/1.jpg")
+	e.wantOrphans("55/5.wav", "audio/1/3.png", "audio/1/77.wav", "audio/1/78")
 	_, _, err := e.OpenMedia(t.Context(), old.ID)
 	wantErr(t, err, KindNotFound, "no attachment")
 	for _, a := range []Attachment{recent, posted} {
@@ -265,10 +265,10 @@ func TestCleanUpStaysInside(t *testing.T) {
 			}
 		}
 	}
-	junction(t, filepath.Join(e.mediaDir, "88"), outside)     // A folder without an issue
-	junction(t, filepath.Join(e.mediaDir, "1", "9"), outside) // Inside an issue's folder
-	junction(t, filepath.Join(e.mediaDir, "2"), outside)      // Where the next issue's folder goes
-	if err := os.Symlink(filepath.Join(outside, "5.wav"), filepath.Join(e.mediaDir, "1", "10.wav")); err != nil {
+	junction(t, filepath.Join(e.mediaDir, "88"), outside)                // A folder without an issue
+	junction(t, filepath.Join(e.mediaDir, "audio", "1", "9"), outside)   // Inside an issue's folder
+	junction(t, filepath.Join(e.mediaDir, "audio", "2"), outside)        // Where the next issue's folder goes
+	if err := os.Symlink(filepath.Join(outside, "5.wav"), filepath.Join(e.mediaDir, "audio", "1", "10.wav")); err != nil {
 		t.Logf("without a symbolic link: %v", err)
 	}
 	e.reopen()
@@ -300,20 +300,20 @@ func TestDeleteProject(t *testing.T) {
 	e.draft(kept, "c.png")
 	e.events()
 
-	unlock := holdFile(t, filepath.Join(e.mediaDir, "1", "1.png"), syscall.FILE_SHARE_READ)
+	unlock := holdFile(t, filepath.Join(e.mediaDir, "audio", "1", "1.png"), syscall.FILE_SHARE_READ)
 	if err := e.DeleteProject(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.wantEvents("project.changed")
-	e.wantTree("1", "1/1.png", "3", "3/3.png")
+	e.wantTree("audio", "audio/1", "audio/1/1.png", "core", "core/1", "core/1/3.png")
 	e.wantOrphans()
 	_, err := e.Issue(ctx, first, CommentRange{})
 	wantErr(t, err, KindNotFound, "no issue")
 
 	e.reopen() // Still locked: skipped again, without failing.
-	e.wantTree("1", "1/1.png", "3", "3/3.png")
+	e.wantTree("audio", "audio/1", "audio/1/1.png", "core", "core/1", "core/1/3.png")
 	unlock()
 	e.reopen()
 	e.wantAgreement()
-	e.wantOrphans("1/1.png") // By now, it looks like any other file without a row.
+	e.wantOrphans("audio/1/1.png") // By now, it looks like any other file without a row.
 }

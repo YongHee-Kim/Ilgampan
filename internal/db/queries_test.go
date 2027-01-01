@@ -489,7 +489,7 @@ func TestAttachments(t *testing.T) {
 	}
 	a := must[Attachment](t)(d.AddAttachment(ctx, wav))
 	want := Attachment{
-		ID: a.ID, IssueID: is.ID, CommentID: &review.ID, Set: "strikes C4", Version: "before",
+		ID: a.ID, IssueID: is.ID, IssueNumber: is.Number, ProjectSlug: "p", CommentID: &review.ID, Set: "strikes C4", Version: "before",
 		Filename: "a.wav", Ext: ".wav", MimeType: "audio/wav", SizeBytes: 5 << 30, CreatedAt: clock.Now(),
 	}
 	if !reflect.DeepEqual(a, want) {

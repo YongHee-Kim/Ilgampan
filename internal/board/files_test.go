@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -25,7 +26,7 @@ func TestUpload(t *testing.T) {
 		t.Errorf("unexpected attachment: %+v", a)
 	}
 	e.wantEvents("attachment.created")
-	e.wantTree("1", "1/1.wav")
+	e.wantTree("audio", "audio/1", "audio/1/1.wav")
 
 	got, f, err := e.OpenMedia(ctx, a.ID)
 	if err != nil {
@@ -198,7 +199,7 @@ func TestReviewFailures(t *testing.T) {
 		{"row fails", func(t *testing.T, s *state) {
 			s.exec(`CREATE TRIGGER f BEFORE INSERT ON attachments WHEN NEW.filename = 'bad.wav' BEGIN SELECT RAISE(ABORT, 'x'); END`)
 		}, KindInternal, "", nil},
-		{"rename fails", func(t *testing.T, s *state) { block(t, s, "1/2.wav") }, KindInternal, "", []string{"1", "1/2.wav", "1/2.wav/in the way"}},
+		{"rename fails", func(t *testing.T, s *state) { block(t, s, "audio/1/2.wav") }, KindInternal, "", []string{"audio", "audio/1", "audio/1/2.wav", "audio/1/2.wav/in the way"}},
 		{"status fails", func(t *testing.T, s *state) {
 			s.exec(`CREATE TRIGGER f BEFORE UPDATE OF status ON issues WHEN NEW.status = 'review' BEGIN SELECT RAISE(ABORT, 'x'); END`)
 		}, KindInternal, "", nil},
@@ -259,7 +260,7 @@ func TestUploadFailures(t *testing.T) {
 	}
 	e.wantAgreement()
 
-	if err := os.WriteFile(filepath.Join(e.mediaDir, "2"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(e.mediaDir, "audio", "2"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	second := e.issue().ID
@@ -269,7 +270,44 @@ func TestUploadFailures(t *testing.T) {
 		t.Error("a row was left behind")
 	}
 	// Undoing must not delete what was in the way.
-	e.wantTree("1", "1/1.wav", "1/2.png", "2")
+	e.wantTree("audio", "audio/1", "audio/1/1.wav", "audio/1/2.png", "audio/2")
+}
+
+func TestMigrateLegacyMediaFolders(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	// Create a second project so issue ID != issue number.
+	e.issue() // audio #1 (id 1)
+	core := e.project("core")
+	issue := must[IssueDetail](t)(e.CreateIssue(ctx, NewIssue{ProjectID: core.ID, Title: "Core task"})) // core #1 (id 2)
+	a := must[Attachment](t)(e.Upload(ctx, issue.ID, Upload{Filename: "clip.wav"}, strings.NewReader("sound")))
+
+	// Simulate an older board where the file still lives at media/<issue_id>/<file>.
+	newPath := filepath.Join(e.mediaDir, "core", "1", a.StoredName())
+	legacyDir := filepath.Join(e.mediaDir, strconv.FormatInt(issue.ID, 10))
+	legacyPath := filepath.Join(legacyDir, a.StoredName())
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(newPath, legacyPath); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(e.mediaDir, "core", "1"))
+	_ = os.Remove(filepath.Join(e.mediaDir, "core"))
+
+	// Reopening migrates the file to media/core/1/<file> and removes the empty legacy folder.
+	e.reopen()
+	e.wantTree("core", "core/1", "core/1/"+a.StoredName())
+	e.wantOrphans()
+	_, f, err := e.OpenMedia(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := io.ReadAll(f)
+	f.Close()
+	if string(content) != "sound" {
+		t.Errorf("migrated content = %q, want sound", content)
+	}
 }
 
 // A slow upload must not stop anyone from writing.

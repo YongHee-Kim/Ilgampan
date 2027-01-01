@@ -142,7 +142,7 @@ func (t *filingTx) store(ctx context.Context, f stagedFile, issueID int64, comme
 	if err != nil {
 		return Attachment{}, err
 	}
-	t.folder = folderName(issueID)
+	t.folder = folderName(a.ProjectSlug, a.IssueNumber)
 	if err := t.b.media.MkdirAll(t.folder, 0o755); err != nil {
 		return Attachment{}, fmt.Errorf("create the issue's media folder: %w", err)
 	}
@@ -194,6 +194,10 @@ func (b *Board) updateWithFiles(ctx context.Context, fn func(*filingTx) error) e
 // cleanUp deals with what earlier runs left behind. It runs before the board is
 // used, so nothing else is reading or writing.
 func (b *Board) cleanUp(ctx context.Context) error {
+	// First, migrate any legacy media/<issue_id>/<file> files into
+	// media/<project_slug>/<issue_number>/<file>.
+	b.migrateLegacyMedia(ctx)
+
 	var drafts []db.Attachment
 	err := b.db.Update(ctx, func(w *db.Writer) (err error) {
 		drafts, err = w.ListDraftsBefore(ctx, b.now().Add(-draftLifetime))
@@ -212,25 +216,28 @@ func (b *Board) cleanUp(ctx context.Context) error {
 	}
 	for _, d := range drafts {
 		b.discard(storedPath(d))
+		b.removeIfEmpty(folderName(d.ProjectSlug, d.IssueNumber))
 	}
 
-	// The names of the files that belong in each folder.
+	// The names of the files that belong in each folder (<slug>/<number>).
 	keep := map[string]map[string]bool{}
 	err = b.db.View(ctx, func(r *db.Reader) error {
 		ids, err := r.AttachmentIDs(ctx)
 		if err != nil {
 			return err
 		}
-		for issueID, attachmentIDs := range ids {
-			names := map[string]bool{}
+		for _, attachmentIDs := range ids {
 			for _, id := range attachmentIDs {
 				a, err := r.GetAttachment(ctx, id)
 				if err != nil {
 					return err
 				}
-				names[storedName(a)] = true
+				folder := folderName(a.ProjectSlug, a.IssueNumber)
+				if keep[folder] == nil {
+					keep[folder] = map[string]bool{}
+				}
+				keep[folder][storedName(a)] = true
 			}
-			keep[folderName(issueID)] = names
 		}
 		return nil
 	})
@@ -248,8 +255,24 @@ func (b *Board) cleanUp(ctx context.Context) error {
 		case e.Type().IsRegular() && tempPattern.MatchString(e.Name()):
 			b.discard(e.Name())
 		// Links and junctions aren't directories here, so they are never entered.
-		case e.IsDir() && folderPattern.MatchString(e.Name()):
-			orphans += b.setOrphansAside(e.Name(), keep[e.Name()])
+		case e.IsDir() && slugFolderPattern.MatchString(e.Name()):
+			subEntries, err := b.readDir(e.Name())
+			if err != nil {
+				log.Printf("Skipped %s in the media folder: %v", e.Name(), err)
+				continue
+			}
+			for _, sub := range subEntries {
+				if sub.IsDir() && folderPattern.MatchString(sub.Name()) {
+					subFolder := filepath.Join(e.Name(), sub.Name())
+					orphans += b.setOrphansAside(subFolder, keep[subFolder])
+				}
+			}
+			// Also clean any leftover untracked regular files in legacy numeric folders.
+			if folderPattern.MatchString(e.Name()) {
+				orphans += b.setOrphansAside(e.Name(), nil)
+			} else {
+				b.removeIfEmpty(e.Name())
+			}
 		}
 	}
 	if orphans > 0 {
@@ -257,6 +280,63 @@ func (b *Board) cleanUp(ctx context.Context) error {
 			orphans, filepath.Join(b.dataDir, orphansFolder))
 	}
 	return nil
+}
+
+// migrateLegacyMedia moves tracked files from the old media/<issue_id>/<file>
+// layout into media/<project_slug>/<issue_number>/<file>. It never overwrites
+// an existing destination file and removes empty legacy folders afterwards.
+func (b *Board) migrateLegacyMedia(ctx context.Context) {
+	var all []db.Attachment
+	err := b.db.View(ctx, func(r *db.Reader) error {
+		ids, err := r.AttachmentIDs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, attachmentIDs := range ids {
+			for _, id := range attachmentIDs {
+				a, err := r.GetAttachment(ctx, id)
+				if err != nil {
+					return err
+				}
+				all = append(all, a)
+			}
+		}
+		return nil
+	})
+	if err != nil || len(all) == 0 {
+		return
+	}
+	moved := 0
+	legacyFolders := map[string]bool{}
+	for _, a := range all {
+		legacyDir := legacyFolderName(a.IssueID)
+		legacyRel := filepath.Join(legacyDir, storedName(a))
+		newDir := folderName(a.ProjectSlug, a.IssueNumber)
+		newRel := filepath.Join(newDir, storedName(a))
+		info, err := b.media.Lstat(legacyRel)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if _, err := b.media.Lstat(newRel); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := b.media.MkdirAll(newDir, 0o755); err != nil {
+			log.Printf("Could not create %s while migrating %s: %v", newDir, legacyRel, err)
+			continue
+		}
+		if err := b.media.Rename(legacyRel, newRel); err != nil {
+			log.Printf("Could not migrate %s to %s: %v", legacyRel, newRel, err)
+			continue
+		}
+		moved++
+		legacyFolders[legacyDir] = true
+	}
+	for dir := range legacyFolders {
+		b.removeIfEmpty(dir)
+	}
+	if moved > 0 {
+		log.Printf("Migrated %d media file(s) to project-slug/issue-number folders.", moved)
+	}
 }
 
 // setOrphansAside moves the stored files in an issue's folder, except those to
@@ -305,11 +385,18 @@ func (b *Board) moveToOrphans(folder, name string) error {
 	}
 }
 
-// removeIfEmpty removes an issue's media folder if nothing is in it. It never
-// removes a link or a file with that name.
+// removeIfEmpty removes an issue's media folder (and its parent project folder,
+// if also empty). It never removes a link or a file with that name.
 func (b *Board) removeIfEmpty(folder string) {
 	if info, err := b.media.Lstat(folder); err == nil && info.IsDir() {
-		_ = b.media.Remove(folder) // Fails if the folder isn't empty, which is fine.
+		if err := b.media.Remove(folder); err == nil {
+			parent := filepath.Dir(folder)
+			if parent != "." && parent != folder {
+				if pinfo, err := b.media.Lstat(parent); err == nil && pinfo.IsDir() {
+					_ = b.media.Remove(parent)
+				}
+			}
+		}
 	}
 }
 
@@ -323,6 +410,6 @@ func (b *Board) readDir(name string) ([]fs.DirEntry, error) {
 }
 
 // mediaPath is the absolute path of an issue's media folder.
-func (b *Board) mediaPath(issueID int64) string {
-	return b.mediaDir + string(os.PathSeparator) + strconv.FormatInt(issueID, 10)
+func (b *Board) mediaPath(projectSlug string, issueNumber int64) string {
+	return filepath.Join(b.mediaDir, projectSlug, strconv.FormatInt(issueNumber, 10))
 }

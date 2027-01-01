@@ -71,7 +71,7 @@ func TestLostDatabase(t *testing.T) {
 	logged := captureLog(t)
 	lose()
 	e.wantTree()
-	e.wantOrphans("1/1.wav", "2/2.wav")
+	e.wantOrphans("audio/1/1.wav", "audio/2/2.wav")
 	summary := logged.String()
 	if !strings.Contains(summary, "database: 2.") || !strings.Contains(summary, filepath.Join(e.dataDir, "orphans")) {
 		t.Errorf("unclear log: %q", summary)
@@ -79,14 +79,14 @@ func TestLostDatabase(t *testing.T) {
 
 	// The new database uses the same ids again. Older orphans aren't replaced.
 	upload("third")
-	e.wantContent("media/1/1.wav", "third")
+	e.wantContent("media/audio/1/1.wav", "third")
 	lose()
 	upload("fourth")
 	lose()
-	e.wantOrphans("1/1 (2).wav", "1/1 (3).wav", "1/1.wav", "2/2.wav")
-	e.wantContent("orphans/1/1.wav", "first")
-	e.wantContent("orphans/1/1 (2).wav", "third")
-	e.wantContent("orphans/1/1 (3).wav", "fourth")
+	e.wantOrphans("audio/1/1 (2).wav", "audio/1/1 (3).wav", "audio/1/1.wav", "audio/2/2.wav")
+	e.wantContent("orphans/audio/1/1.wav", "first")
+	e.wantContent("orphans/audio/1/1 (2).wav", "third")
+	e.wantContent("orphans/audio/1/1 (3).wav", "fourth")
 
 	logged.Reset()
 	e.reopen()
@@ -113,25 +113,25 @@ func TestStoringNeverOverwrites(t *testing.T) {
 		return err
 	}
 	old := func() { // At the place of the first attachment
-		if err := os.WriteFile(e.plant(`1\1.wav`), []byte("old"), 0o644); err != nil {
+		if err := os.WriteFile(e.plant(`audio\1\1.wav`), []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	old()
 
 	// If the old file can't be moved, the upload fails and leaves it alone.
-	release := holdFile(t, filepath.Join(e.mediaDir, "1", "1.wav"), 1)
+	release := holdFile(t, filepath.Join(e.mediaDir, "audio", "1", "1.wav"), 1)
 	wantErr(t, upload(), KindInternal, "")
 	release()
-	e.wantTree("1", "1/1.wav")
-	e.wantContent("media/1/1.wav", "old")
+	e.wantTree("audio", "audio/1", "audio/1/1.wav")
+	e.wantContent("media/audio/1/1.wav", "old")
 
 	if err := upload(); err != nil {
 		t.Fatal(err)
 	}
 	e.wantAgreement()
-	e.wantContent("media/1/1.wav", "new")
-	e.wantContent("orphans/1/1.wav", "old")
+	e.wantContent("media/audio/1/1.wav", "new")
+	e.wantContent("orphans/audio/1/1.wav", "old")
 }
 
 // Deleting a project deletes exactly the files that its rows named.

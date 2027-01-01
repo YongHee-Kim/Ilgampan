@@ -57,7 +57,7 @@ func TestAgentsWriteByNumber(t *testing.T) {
 	if p.Issue.ID != 4 || p.Issue.Number != 2 || p.Comment.IssueID != 4 {
 		t.Errorf("unexpected review: %+v", p)
 	}
-	e.wantTree("4", "4/1.wav") // Folders are named after ids.
+	e.wantTree("core", "core/2", "core/2/1.wav") // Folders are named after project slug and issue number.
 	p = must[Posted](t)(e.AgentReply(ctx, " core ", 1, AgentReply{Body: "x", Status: db.StatusInProgress}))
 	if p.Issue.ID != 3 || p.Issue.Number != 1 || p.Comment.IssueID != 3 {
 		t.Errorf("unexpected reply: %+v", p)

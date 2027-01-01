@@ -74,17 +74,22 @@ func storedName(a db.Attachment) string {
 
 // storedPath is the file's path inside the media root.
 func storedPath(a db.Attachment) string {
-	return filepath.Join(folderName(a.IssueID), storedName(a))
+	return filepath.Join(folderName(a.ProjectSlug, a.IssueNumber), storedName(a))
 }
 
-func folderName(issueID int64) string { return strconv.FormatInt(issueID, 10) }
+func folderName(projectSlug string, issueNumber int64) string {
+	return filepath.Join(projectSlug, strconv.FormatInt(issueNumber, 10))
+}
+
+func legacyFolderName(issueID int64) string { return strconv.FormatInt(issueID, 10) }
 
 // Names that the board gives to files and folders. Clean-up touches nothing else.
 var (
-	tempPattern   = regexp.MustCompile(`^upload-[A-Z2-7]{26,}\.tmp$`)
-	folderPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
-	storedPattern = regexp.MustCompile(`^[1-9][0-9]*(\.[a-z0-9]{1,16})?$`)
-	extPattern    = regexp.MustCompile(`^\.[a-z0-9]{1,16}$`)
+	tempPattern       = regexp.MustCompile(`^upload-[A-Z2-7]{26,}\.tmp$`)
+	slugFolderPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	folderPattern     = regexp.MustCompile(`^[1-9][0-9]*$`)
+	storedPattern     = regexp.MustCompile(`^[1-9][0-9]*(\.[a-z0-9]{1,16})?$`)
+	extPattern        = regexp.MustCompile(`^\.[a-z0-9]{1,16}$`)
 )
 
 // filename checks an original file name and returns its name for display and its
