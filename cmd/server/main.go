@@ -159,6 +159,7 @@ func openBoard(dataDir string, maxFileBytes int64, hub *events.Hub) (*board.Boar
 	}
 	b, err := board.Open(ctx, board.Config{
 		DB: d, Events: hub, DataDir: dataDir, MaxFileBytes: maxFileBytes, Now: time.Now, Lock: lock,
+		Answered: func(a board.Answered) { go wakeAgent(a, sendToOrca, wakeFailed) },
 	})
 	if err != nil {
 		d.Close()

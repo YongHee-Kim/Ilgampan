@@ -240,6 +240,7 @@ type Comment struct {
 	IssueID   int64
 	Author    Author
 	AgentName string
+	SessionID string // Of the agent that posted a review. Empty if unknown
 	Kind      CommentKind
 	Body      string
 	Verdict   Verdict
@@ -255,6 +256,7 @@ type NewComment struct {
 	IssueID   int64
 	Author    Author
 	AgentName string
+	SessionID string      // Of the agent that posted a review. Empty if unknown
 	Kind      CommentKind // Empty means KindNote
 	Body      string
 	Verdict   Verdict

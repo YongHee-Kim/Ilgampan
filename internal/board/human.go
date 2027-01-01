@@ -510,6 +510,7 @@ func (b *Board) PostVerdict(ctx context.Context, issueID int64, v NewVerdict) (I
 	}
 
 	var d IssueDetail
+	var request db.Comment
 	err := b.update(ctx, func(w *db.Writer) error {
 		issue, err := getIssue(ctx, w.Reader, issueID)
 		if err != nil {
@@ -524,6 +525,9 @@ func (b *Board) PostVerdict(ctx context.Context, issueID int64, v NewVerdict) (I
 		}
 		if err != nil || review.ReviewID != v.ReviewID {
 			return problem(KindConflict, err, "This isn't the latest review. Check the newest one before you answer.")
+		}
+		if request, err = w.GetComment(ctx, v.ReviewID); err != nil {
+			return err
 		}
 
 		for id, a := range answers {
@@ -556,6 +560,9 @@ func (b *Board) PostVerdict(ctx context.Context, issueID int64, v NewVerdict) (I
 	}
 	b.commentCreated(d.IssueSummary, db.KindFeedback)
 	b.issueChanged(d.IssueSummary)
+	if b.answered != nil && request.SessionID != "" {
+		b.answered(Answered{SessionID: request.SessionID, ProjectSlug: d.ProjectSlug, IssueNumber: d.Number})
+	}
 	return d, nil
 }
 

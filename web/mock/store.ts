@@ -648,6 +648,7 @@ export class MockStore {
       verdict: "",
       review_id: null,
       edited_at: "",
+      wakes_agent: false,
       checklist: [],
       ...fields,
       id: ++this.lastId.comment,

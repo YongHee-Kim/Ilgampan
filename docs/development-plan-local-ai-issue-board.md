@@ -9,7 +9,7 @@
 * **One user, one PC.** The browser, server and all agents run on the same Windows machine.
 * **No LAN mode.** The server listens on `127.0.0.1` only, with no option to change this.
 * **Agents connect over HTTP MCP only.** There is no stdio mode.
-* **Agents pick up feedback in two ways:** when prompted by the user, or by polling. The board never starts agents.
+* **Agents pick up feedback in two ways:** when prompted by the user, or by polling. With Orca, a verdict also wakes the session that posted the review (#49). The board never starts new agents.
 * **Individual files are small, but a review can hold many.** The first real use is AkboPlayer's listening reviews: about 35 WAV files of up to 10 MB each, in sets of two or three labelled versions. The cap is 100 MB **per file**.
 * **The board will replace AkboPlayer's `reviews/open.cmd`,** so it needs that page's checklists and three verdicts. The board doesn't start programs, so a check that needs `akbo.exe` shows its command to copy.
 

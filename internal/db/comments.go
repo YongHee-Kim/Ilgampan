@@ -3,12 +3,12 @@ package db
 import "context"
 
 const selectComments = `
-	SELECT id, issue_id, author, agent_name, kind, body, verdict, review_id, created_at, edited_at
+	SELECT id, issue_id, author, agent_name, session_id, kind, body, verdict, review_id, created_at, edited_at
 	FROM comments`
 
 func scanComment(r row) (Comment, error) {
 	c := Comment{Checklist: []ChecklistItem{}}
-	err := r.Scan(&c.ID, &c.IssueID, &c.Author, &c.AgentName, &c.Kind, &c.Body,
+	err := r.Scan(&c.ID, &c.IssueID, &c.Author, &c.AgentName, &c.SessionID, &c.Kind, &c.Body,
 		&c.Verdict, &c.ReviewID, timeColumn{&c.CreatedAt}, optionalTime{&c.EditedAt})
 	return c, err
 }
@@ -108,9 +108,9 @@ func (w *Writer) AddComment(ctx context.Context, n NewComment) (Comment, error) 
 	var c Comment
 	err := w.atomic(ctx, func(w *Writer) error {
 		id, err := scanID(w.q.QueryRowContext(ctx, `
-			INSERT INTO comments (issue_id, author, agent_name, kind, body, verdict, review_id, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			n.IssueID, n.Author, n.AgentName, n.Kind, n.Body, n.Verdict, n.ReviewID, formatTime(w.now())))
+			INSERT INTO comments (issue_id, author, agent_name, session_id, kind, body, verdict, review_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			n.IssueID, n.Author, n.AgentName, n.SessionID, n.Kind, n.Body, n.Verdict, n.ReviewID, formatTime(w.now())))
 		if err != nil {
 			return wrap(err, "add comment to issue %d", n.IssueID)
 		}

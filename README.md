@@ -119,7 +119,7 @@ Issue #5 is the one being approved in the first clip.
 ## Good to Know
 
 * Ilgampan is for **one person on one PC**. It has no accounts and can't be reached from other devices.
-* It never starts agents. They check the inbox when you ask them to, or on their own schedule.
+* It never starts new agents. With [Orca](https://github.com/stablyai/orca), your verdict [wakes the agent](docs/user-guide.md#waking-the-agent) that asked for the review. Otherwise, agents check the inbox when you ask them to, or on their own schedule.
 * Files can be up to 100 MB each. Change this with `--max-upload-mb`.
 
 ## Documentation

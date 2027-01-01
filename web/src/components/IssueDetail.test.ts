@@ -5,6 +5,7 @@ import { seededStore } from "../../mock/seed";
 import type { MockStore } from "../../mock/store";
 import { addComment, ApiError, deleteIssue, getRefs, listLabels, updateIssue, uploadAttachment } from "../lib/api";
 import { drafts } from "../lib/drafts.svelte";
+import { toasts } from "../lib/toast.svelte";
 import type { Attachment, IssueDetail as Issue, Label } from "../lib/types";
 import IssueDetail from "./IssueDetail.svelte";
 import { reuse } from "./IssueDetailReuse";
@@ -69,6 +70,16 @@ it("saves only the edited field, and puts the focus back", async () => {
   expect(update).toHaveBeenCalledWith(id, { repo_ref: "a1b2c3" });
   await waitFor(() => expect(onChanged.mock.calls[0][0].repo_ref).toBe("a1b2c3"));
   await waitFor(() => expect(document.activeElement).toBe(button("Edit branch or commit")));
+});
+
+it("copies the address of the issue", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  render(IssueDetail, { issue, onChanged: vi.fn() });
+  await fireEvent.click(button("Copy link to issue"));
+  const href = `#/issues/${issue.project_slug}/${issue.number}`;
+  expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}${href}`);
+  await waitFor(() => expect(toasts.items.at(-1)).toMatchObject({ text: "Link copied.", tone: "info" }));
 });
 
 it("cancels an edit without a request, and keeps the text when saving fails", async () => {

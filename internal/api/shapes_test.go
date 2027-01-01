@@ -86,6 +86,8 @@ func (ts tsTypes) check(t *testing.T, where, tsType string, v any) {
 	} else if tsType == "number" {
 		n, isNumber := v.(float64)
 		ok = isNumber && n == math.Trunc(n)
+	} else if tsType == "boolean" {
+		_, ok = v.(bool)
 	} else if tsType == "string" {
 		s, isText := v.(string)
 		ok = isText && (!strings.HasSuffix(where, "_at") || utcSeconds.MatchString(s) || s == "" && strings.HasSuffix(where, ".edited_at"))
@@ -175,6 +177,7 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	}
 	review := e.review(1, board.AgentReview{
 		AgentName:   "claude",
+		SessionID:   "0af475af",
 		Attachments: []board.LocalFile{{Path: path, Set: "C4", Version: "새것"}},
 		Checklist:   []board.Criterion{{Text: "자연스럽다", Sets: []string{"C4"}}, {Text: "잡음이 없다"}},
 	})
@@ -189,7 +192,8 @@ func TestShapesMatchTheFrontendTypes(t *testing.T) {
 	check("issue by number", "IssueDetail", e.get("/api/issues/audio/1"))
 	var full issueDetail
 	e.get("/api/issues/1").into(200, &full)
-	if len(full.Events) == 0 || len(full.MentionedIn) != 1 || len(full.Labels) != 1 || full.Comments[0].EditedAt == "" || full.Comments[1].EditedAt != "" {
+	if len(full.Events) == 0 || len(full.MentionedIn) != 1 || len(full.Labels) != 1 || full.Comments[0].EditedAt == "" || full.Comments[1].EditedAt != "" ||
+		full.Comments[0].Wakes || !full.Comments[1].Wakes || full.Comments[2].Wakes {
 		t.Errorf("the full issue leaves something unchecked: %+v", full)
 	}
 	check("issue list", "IssueSummary[]", e.get("/api/issues"))

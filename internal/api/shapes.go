@@ -111,6 +111,7 @@ type comment struct {
 	ReviewID  *int64          `json:"review_id"`
 	CreatedAt string          `json:"created_at"`
 	EditedAt  string          `json:"edited_at"` // Empty if never edited
+	Wakes     bool            `json:"wakes_agent"`
 	Checklist []checklistItem `json:"checklist"`
 }
 
@@ -210,7 +211,7 @@ func commentJSON(c db.Comment) comment {
 	}
 	return comment{
 		ID: c.ID, Author: c.Author, AgentName: c.AgentName, Kind: c.Kind, Body: c.Body,
-		Verdict: c.Verdict, ReviewID: c.ReviewID, CreatedAt: timeJSON(c.CreatedAt), EditedAt: edited,
+		Verdict: c.Verdict, ReviewID: c.ReviewID, CreatedAt: timeJSON(c.CreatedAt), EditedAt: edited, Wakes: c.SessionID != "",
 		Checklist: each(c.Checklist, func(i db.ChecklistItem) checklistItem {
 			return checklistItem{
 				ID: i.ID, Position: i.Position, Text: i.Text, Sets: each(i.Sets, same), Mark: i.Mark, Note: i.Note,

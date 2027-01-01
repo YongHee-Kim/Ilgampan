@@ -115,6 +115,8 @@ export interface Comment {
   created_at: string;
   /** Empty if never edited. */
   edited_at: string;
+  /** True on a review whose agent session gets a message when the user answers. */
+  wakes_agent: boolean;
   /** Only filled on review_request. */
   checklist: ChecklistItem[];
 }

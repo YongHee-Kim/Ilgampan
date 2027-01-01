@@ -29,6 +29,8 @@ Issue numbers start at #1 in each project, so get_issue, update_issue, post_revi
 
 To poll, call list_issues with inbox=true, and project if you know its slug. It lists issues waiting on an agent (including open agent-created tasks assigned to agent); get_issue shows why. Call reply_issue with status=in_progress when you claim a task so it leaves the inbox and no other agent picks it up. Use update_issue to revise title, body, or repo_ref on an agent-created open/in_progress issue (pass expected_body when editing an existing body).
 
+Before post_review, check the environment variable ORCA_AGENT_SESSION_ID. If it is set, pass it as session_id: the verdict then wakes your session, so don't poll.
+
 The user answers post_review with a verdict:
 - green: approved and closed. Acknowledge with a short reply_issue.
 - amber: approved with follow-ups. Call create_issue for each one, then reply_issue with status=closed.
@@ -324,6 +326,7 @@ type reviewInput struct {
 		Sets []string `json:"sets"`
 	} `json:"checklist"`
 	AgentName string `json:"agent_name"`
+	SessionID string `json:"session_id"`
 }
 
 var reviewSchema = object([]string{"project", "number", "summary"}, properties{
@@ -340,13 +343,14 @@ var reviewSchema = object([]string{"project", "number", "summary"}, properties{
 		"sets": list("Sets in this call to compare for it", text("")),
 	})),
 	"agent_name": agentName,
+	"session_id": text("Value of your environment variable ORCA_AGENT_SESSION_ID, if set. The user's verdict then wakes your session. Never another agent's"),
 })
 
 func (t tools) postReview(ctx context.Context, in reviewInput) (string, error) {
 	if in.Number < 1 {
 		return "", invalid("The issue number must be a positive whole number.")
 	}
-	review := board.AgentReview{AgentName: in.AgentName, Summary: in.Summary}
+	review := board.AgentReview{AgentName: in.AgentName, SessionID: in.SessionID, Summary: in.Summary}
 	for _, a := range in.Attachments {
 		review.Attachments = append(review.Attachments, board.LocalFile{Path: a.Path, Set: a.Set, Version: a.Version})
 	}

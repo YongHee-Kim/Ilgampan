@@ -22,7 +22,7 @@ Run the last two lines again after any change to the code. Stop the board first,
 
 * **System tray:** closing the window hides it in the system tray so agents can still reach the board. Click the tray icon (or right-click → **Open Board**) to bring it back, or choose **Quit** from the tray menu to stop the server.
 * **Single instance:** starting `Ilgampan.exe` again brings the already-open window to the front.
-* **Notifications:** Windows shows a notification when an agent posts a review; clicking it opens that issue.
+* **Notifications:** Windows shows a notification when an agent posts a review; clicking it opens that issue. It also tells you if an agent couldn't be woken.
 * **Browser & headless mode:** <http://127.0.0.1:48080> still works in any browser, and `Ilgampan.exe --no-window` runs without a window (press Ctrl+C in the terminal to stop).
 
 Only this PC can reach the board. Unposted answers are stored per browser/window, so drafts written in the standalone window don't appear in a browser tab (and drafts at `localhost:48080` don't appear at `127.0.0.1:48080`).
@@ -56,7 +56,7 @@ The board must be running when an agent uses it. No separate skill installation 
 * **Issue list:** use **Open** and **Closed** tabs with counts, plus menus for status, assignee (**User**, **GPT**, or **Unassigned**), label, and sorting. Filters stay in the URL so links and Back work.
 * **New issue:** click **New issue** to open the full page with a Markdown editor, **Write**/**Preview** tabs, formatting toolbar, inline picture paste/drop, file attachments, assignee (defaults to **GPT**), label picker, and a saved draft.
 * **Issue page:** assignee, labels, status, project, branch, **Mentioned in** links, and **Delete issue** sit in the right side column (below the title on narrow screens). The description uses the same box as comments and supports ticking task-list checkboxes directly.
-* **Comments & history:** **Close issue** / **Reopen** sits beside **Comment** and posts any written text first. Your own non-verdict comments can be edited (marked *edited*). Every comment has **Copy link** and **Quote reply**. Changes to status, title, assignee, and labels appear as compact lines in the timeline.
+* **Comments & history:** **Close issue** / **Reopen** sits beside **Comment** and posts any written text first. Your own non-verdict comments can be edited (marked *edited*). Every comment has **Copy link** and **Quote reply**, and the description has **Copy link** for the issue itself. Changes to status, title, assignee, and labels appear as compact lines in the timeline.
 * **Issue references:** issues are numbered separately in each project (`1, 2, 3, ...`, never reused). Type `#` in any editor for issue suggestions. Hovering or focusing `#42` shows a preview card for issue 42 in the same project; a reference alone in a list item expands to show its status and title.
 
 ## Review
@@ -74,6 +74,15 @@ The board must be running when an agent uses it. No separate skill installation 
 | Request changes | The agent works on it again |
 
 Press `?` on the page for all keyboard shortcuts.
+
+### Waking the Agent
+
+With [Orca](https://github.com/stablyai/orca), your verdict wakes the agent that asked for the review. The review then says **Your answer wakes the agent**.
+
+* Only that one session gets a message, because the agent gives its own Orca session ID (`ORCA_AGENT_SESSION_ID`) when it posts the review. The board never starts another agent instead. If the agent is busy, Orca delivers the message after its current turn.
+* The message only names the issue. The agent reads your answer on the board.
+* No agent is woken if it gave no ID, if it runs in a terminal instead of an Orca chat, or if Orca or the chat is closed. Your answer then waits in the agents' inbox as usual. If the board tried and failed, Windows shows a notification.
+* Ordinary comments don't wake anyone.
 
 ## Web Players
 

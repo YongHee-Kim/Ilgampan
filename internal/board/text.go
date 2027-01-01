@@ -55,6 +55,18 @@ func (c *checker) line(field *string, name string, limit int) {
 	c.length(*field, name, limit)
 }
 
+// sessionID is an Orca session, such as a UUID or codex_358a4a8a_2429. It can't
+// start with a hyphen, because it becomes an argument of a command.
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+
+// session checks the ID of an agent's session. Orca also writes it with a prefix.
+func (c *checker) session(field *string) {
+	*field = strings.TrimPrefix(strings.TrimSpace(*field), "orca_session_id:")
+	if *field != "" && !sessionID.MatchString(*field) {
+		c.fail("The session_id must be the value of ORCA_AGENT_SESSION_ID. Leave it out if that isn't set.")
+	}
+}
+
 // required is like line, for fields that can't be empty.
 func (c *checker) required(field *string, name string, limit int) {
 	c.line(field, name, limit)

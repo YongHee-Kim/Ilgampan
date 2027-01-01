@@ -67,6 +67,7 @@ interface Comment {
   kind: "note" | "review_request" | "feedback";
   body: string; verdict: Verdict; review_id: number | null;
   created_at: string; edited_at: string;             // "" if never edited
+  wakes_agent: boolean;       // Only true on a review_request whose agent gave its session
   checklist: ChecklistItem[]; // Only on review_request
 }
 
@@ -156,6 +157,7 @@ interface WebPlayer {
 * 400 if `amber` or `red` has no `body` and no item with a `note`.
 * Items left out keep an empty mark. The verdict, marks, claimed attachments and status are saved in one transaction.
 * `green` closes the issue. `amber` and `red` set it to `in_progress`.
+* If the review has `wakes_agent`, the board then sends a message to that agent's Orca session. The answer doesn't wait for this and doesn't say whether it worked.
 
 ### SSE
 

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import { ApiError, updateIssue } from "../lib/api";
+  import { copyLink } from "../lib/copy-link";
   import { picturesIn } from "../lib/markdown";
+  import { issueHref } from "../lib/router.svelte";
   import type { Attachment, Comment, IssueDetail, IssueEvent, IssuePatch } from "../lib/types";
   import Attachments from "./Attachments.svelte";
   import CommentComposer from "./CommentComposer.svelte";
@@ -166,13 +168,21 @@
             <span class="font-medium">{authorName(issue)}</span>
             <span class="text-muted">opened this <IssueListTime iso={issue.created_at} /></span>
           </span>
-          <button
-            type="button"
-            class={[linkButtonClass, "ml-auto"]}
-            aria-label="Edit description"
-            disabled={editingDescription}
-            onclick={(event) => description.edit(event.currentTarget)}>Edit</button
-          >
+          <span class="ml-auto flex flex-wrap gap-x-3">
+            <button
+              type="button"
+              class={linkButtonClass}
+              aria-label="Edit description"
+              disabled={editingDescription}
+              onclick={(event) => description.edit(event.currentTarget)}>Edit</button
+            >
+            <button
+              type="button"
+              class={linkButtonClass}
+              aria-label="Copy link to issue"
+              onclick={() => copyLink(issueHref(issue.project_slug, issue.number), "issue")}>Copy link</button
+            >
+          </span>
         </header>
         <div class="flex flex-col gap-3 px-3 py-2">
           <IssueDetailField

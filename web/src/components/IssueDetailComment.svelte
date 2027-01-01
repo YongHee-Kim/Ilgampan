@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { ApiError, editComment, updateIssue } from "../lib/api";
+  import { copyLink } from "../lib/copy-link";
   import { drafts } from "../lib/drafts.svelte";
   import { issueHref } from "../lib/router.svelte";
   import { showToast } from "../lib/toast.svelte";
@@ -90,16 +91,6 @@
     }
   }
 
-  async function copyLink() {
-    const href = issueHref(issue.project_slug, issue.number, comment.id);
-    try {
-      await navigator.clipboard.writeText(`${location.origin}${location.pathname}${href}`);
-      showToast("Link copied.");
-    } catch {
-      showToast("Could not copy. Open the comment's link here, and copy it from the address bar.", { tone: "error", href });
-    }
-  }
-
   const FRAME = {
     green: "border-verdict-green",
     amber: "border-verdict-amber",
@@ -129,6 +120,7 @@
     {#if comment.kind === "review_request"}
       <h2 class="font-semibold">Review {reviewNumber}</h2>
       {#if waiting}<span class="text-xs font-medium text-status-review">Waiting for you</span>{/if}
+      {#if waiting && comment.wakes_agent}<span class="text-xs text-muted">Your answer wakes the agent</span>{/if}
     {:else if comment.verdict}
       <h2 class="font-semibold">Feedback on review {reviewNumber}</h2>
       <IssueListBadge verdict={comment.verdict} />
@@ -158,7 +150,9 @@
       {#if onQuote && comment.body}
         <button type="button" class={linkButtonClass} onclick={() => onQuote(comment.body)}>Quote reply</button>
       {/if}
-      <button type="button" class={linkButtonClass} onclick={copyLink}>Copy link</button>
+      <button type="button" class={linkButtonClass} onclick={() => copyLink(issueHref(issue.project_slug, issue.number, comment.id), "comment")}
+        >Copy link</button
+      >
     </span>
   </header>
   <div class="flex flex-col gap-3 px-3 py-2">

@@ -120,6 +120,18 @@ it("offers no editing for an agent's comment or a verdict", async () => {
   expect(button("Quote reply")).toBeTruthy();
 });
 
+it("says that an answer wakes the agent, only while it does", async () => {
+  const review = store.postReview(id, "Ready", [], [], "claude");
+  const view = render(IssueDetailComment, { ...props(review.id), waiting: true });
+  expect(screen.queryByText("Your answer wakes the agent")).toBeNull();
+  const wakes = props(review.id);
+  wakes.comment = { ...wakes.comment, wakes_agent: true };
+  await view.rerender({ ...wakes, waiting: true });
+  expect(screen.getByText("Your answer wakes the agent")).toBeTruthy();
+  await view.rerender({ ...wakes, waiting: false });
+  expect(screen.queryByText("Your answer wakes the agent")).toBeNull();
+});
+
 it("copies the full address of the comment, and offers it as a link if that fails", async () => {
   const comment = store.addComment(id, { body: "Too loud" });
   const writeText = vi.fn().mockResolvedValue(undefined);

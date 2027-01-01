@@ -141,6 +141,7 @@ func runDesktop(opts options, dataDir string) error {
 	defer ln.Close()
 
 	hub := events.NewHub()
+	wakeFailed = sendReviewToast
 	b, closeBoard, err := openBoard(dataDir, opts.maxUploadMB<<20, hub)
 	if err != nil {
 		return err

@@ -43,6 +43,7 @@ type Posted struct {
 // empty if there are attachments.
 type AgentReview struct {
 	AgentName   string
+	SessionID   string // Optional. The agent's own Orca session, which the verdict wakes
 	Summary     string
 	Attachments []LocalFile
 	Checklist   []Criterion
@@ -100,7 +101,7 @@ func (b *Board) AgentPostReview(ctx context.Context, projectSlug string, number 
 		}
 		p.Comment, err = t.AddComment(ctx, db.NewComment{
 			IssueID: issue.ID, Author: db.AuthorAgent, AgentName: n.AgentName,
-			Kind: db.KindReviewRequest, Body: n.Summary, Checklist: checklist,
+			SessionID: n.SessionID, Kind: db.KindReviewRequest, Body: n.Summary, Checklist: checklist,
 		})
 		if err != nil {
 			return err
@@ -128,6 +129,7 @@ func (b *Board) AgentPostReview(ctx context.Context, projectSlug string, number 
 func checkReview(n *AgentReview) ([]stagedFile, []db.NewChecklistItem, error) {
 	c := checker{}
 	c.line(&n.AgentName, "agent name", maxAgentName)
+	c.session(&n.SessionID)
 	c.prose(&n.Summary, "summary", maxBody)
 	c.count(len(n.Attachments), "attachments", maxAttachments)
 	c.count(len(n.Checklist), "checklist items", maxChecklist)

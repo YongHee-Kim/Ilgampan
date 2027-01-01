@@ -34,6 +34,17 @@ type Config struct {
 	// Lock is optional. A caller that has locked DataDir already passes the lock
 	// here and closes it after the board. Otherwise, the board locks the folder.
 	Lock *FolderLock
+
+	// Answered is optional. It is called after each verdict on a review whose
+	// agent gave its session, and must return quickly.
+	Answered func(Answered)
+}
+
+// Answered says which agent session waits for a verdict that the user gave.
+type Answered struct {
+	SessionID   string
+	ProjectSlug string
+	IssueNumber int64
 }
 
 // Board applies the rules. It is safe for concurrent use.
@@ -42,6 +53,7 @@ type Board struct {
 	events   *events.Hub
 	now      func() time.Time
 	maxBytes int64
+	answered func(Answered) // May be nil
 
 	dataDir  string      // Absolute path of data
 	mediaDir string      // Absolute path of media
@@ -111,7 +123,7 @@ func Open(ctx context.Context, c Config) (_ *Board, err error) {
 		return nil, fmt.Errorf("resolve the data folder: %w", err)
 	}
 	b := &Board{
-		db: c.DB, events: c.Events, now: c.Now, maxBytes: c.MaxFileBytes,
+		db: c.DB, events: c.Events, now: c.Now, maxBytes: c.MaxFileBytes, answered: c.Answered,
 		dataDir: dataDir, mediaDir: filepath.Join(dataDir, mediaFolder),
 	}
 	defer func() {
