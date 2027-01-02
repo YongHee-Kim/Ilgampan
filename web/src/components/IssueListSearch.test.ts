@@ -19,6 +19,7 @@ beforeEach(async () => {
   );
   vi.stubGlobal("fetch", async (path: string) => {
     const url = new URL(path, "http://localhost");
+    if (url.pathname === "/api/update") return Response.json({ version: "dev", can_update: false, state: "idle", error: "" });
     if (url.pathname === "/api/projects") return Response.json(store.listProjects());
     if (url.pathname.endsWith("/labels")) return Response.json(store.listLabels(project.id));
     searches.push(url.searchParams.get("q"));

@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, checkForUpdate, getUpdate, installUpdate } from "../lib/api";
+import { BoardUpdate as Updates } from "../lib/board-update.svelte";
 import type { UpdateStatus } from "../lib/types";
 import BoardUpdate from "./BoardUpdate.svelte";
+import Footer from "./Footer.svelte";
 
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
@@ -36,7 +38,7 @@ afterEach(() => vi.useRealTimers());
 async function installs() {
   vi.mocked(checkForUpdate).mockResolvedValue(found);
   const reload = vi.fn();
-  render(BoardUpdate, { reload });
+  render(BoardUpdate, { update: new Updates(reload) });
   await fireEvent.click(await button("Check for updates"));
   await fireEvent.click(await button("Update and restart"));
   return reload;
@@ -44,7 +46,7 @@ async function installs() {
 
 it("checks only when asked", async () => {
   vi.mocked(checkForUpdate).mockResolvedValue(idle);
-  render(BoardUpdate);
+  render(BoardUpdate, { update: new Updates(vi.fn()) });
   await button("Check for updates");
   expect(checkForUpdate).not.toHaveBeenCalled();
   await fireEvent.click(await button("Check for updates"));
@@ -54,7 +56,7 @@ it("checks only when asked", async () => {
 
 it("doesn't offer to replace a copy that was built here", async () => {
   vi.mocked(getUpdate).mockResolvedValue({ ...idle, version: "dev", can_update: false });
-  render(BoardUpdate);
+  render(BoardUpdate, { update: new Updates(vi.fn()) });
   await screen.findByText("built on this PC");
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -92,4 +94,24 @@ it("shows why a download failed", async () => {
   await screen.findByText("The update failed.");
   await button("Update and restart");
   expect(reload).not.toHaveBeenCalled();
+});
+
+it("has the version, its release notes and the update in the footer", async () => {
+  vi.mocked(checkForUpdate).mockResolvedValue(found);
+  render(Footer, { update: new Updates(vi.fn()) });
+  const notes = await screen.findByRole("link", { name: "Release notes" });
+  expect(screen.getByText("Ilgampan v1.0.0")).toBeTruthy();
+  expect(notes.getAttribute("href")).toBe("https://github.com/YongHee-Kim/Ilgampan/releases/tag/v1.0.0");
+  await fireEvent.click(await button("Check for updates"));
+  await fireEvent.click(await button("Update to v1.1.0 and restart"));
+  expect(notes.getAttribute("href")).toBe(found.notes_url);
+  await screen.findByText("Downloading v1.1.0… 0%");
+});
+
+it("offers no update in the footer of a copy that was built here", async () => {
+  vi.mocked(getUpdate).mockResolvedValue({ ...idle, version: "dev", can_update: false });
+  render(Footer, { update: new Updates(vi.fn()) });
+  await screen.findByText("Ilgampan (built on this PC)");
+  expect(screen.getByRole("link", { name: "Release notes" }).getAttribute("href")).toMatch(/\/releases$/);
+  expect(screen.queryByRole("button")).toBeNull();
 });

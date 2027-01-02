@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import Footer from "./components/Footer.svelte";
   import GlobalSettings from "./components/GlobalSettings.svelte";
   import IssueDetail from "./components/IssueDetail.svelte";
   import { reuse } from "./components/IssueDetailReuse";
@@ -333,7 +334,7 @@
   <!-- While the message shows, the issue's status bar, which also sticks to the top, sits below it. -->
   <main
     class={[
-      "min-w-0 flex-1 px-4 pb-4 md:px-6",
+      "flex min-w-0 flex-1 flex-col px-4 pb-4 md:px-6",
       standalone && !stopped && "[&_.status-bar]:top-9",
       stopped && (standalone ? "stopped [&_.status-bar]:top-16" : "stopped [&_.status-bar]:top-7"),
     ]}
@@ -350,7 +351,7 @@
       {/if}
     </div>
 
-    <div class={["mx-auto", widePage ? "max-w-6xl" : "max-w-5xl"]}>
+    <div class={["mx-auto w-full", widePage ? "max-w-6xl" : "max-w-5xl"]}>
       {#if failure?.route === route}
         <p class="mb-4 rounded-md border border-fail bg-fail-soft px-3 py-2 text-fail" role="alert">
           {#if failure.missing && route.name === "issue"}
@@ -442,6 +443,7 @@
         <p class="text-muted">Loading…</p>
       {/if}
     </div>
+    <div class={["mx-auto mt-auto w-full", widePage ? "max-w-6xl" : "max-w-5xl"]}><Footer /></div>
   </main>
 </div>
 

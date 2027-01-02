@@ -48,6 +48,7 @@ beforeEach(() => {
     const url = new URL(path, "http://localhost");
     const method = init?.method ?? "GET";
     try {
+      if (url.pathname === "/api/update") return Response.json({ version: "v1.0.0", can_update: true, latest: "", state: "idle", error: "" });
       if (url.pathname === "/api/projects") return Response.json(store.listProjects());
       const labelsMatch = /^\/api\/projects\/(\d+)\/labels$/.exec(url.pathname);
       if (labelsMatch) return Response.json(store.listLabels(Number(labelsMatch[1])));

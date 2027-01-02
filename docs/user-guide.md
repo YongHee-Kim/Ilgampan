@@ -110,16 +110,16 @@ Everything lives in the data folder (`%LOCALAPPDATA%\Ilgampan` by default, or th
 * **`board.db`** — SQLite database holding projects, issues, comments, checklists, and attachment records.
 * **`media/<project>/<issue number>/<attachment-id>.<ext>`** — all uploaded media files and attachments (images, audio, video, and other files), whether uploaded from the UI or attached by an agent.
 * **`orphans/`** — any unreferenced files found in `media/` on startup are moved here rather than deleted.
-* **`players/<name>/`** — web players, which play files that browsers can't, such as sheet music. See below.
+* **`players/<name>/`** — web players, which play files that browsers can't, such as sheet music. See **Web Players** above.
 * **`webview/`** — WebView2 browser storage (drafts and UI state) for the standalone window.
 
-To back up the board, stop it first, then copy the whole data folder. The database and the media belong together. Git ignores the default `data/` folder, so committing the repository doesn't back it up.
+To back up the board, stop it first, then copy the whole data folder. The database and the media belong together.
 
 A new version of the board may need to change the database. It then saves a copy beside it first, such as `board.db.v1-2026-12-30-212818.backup`, and never deletes these copies. To go back to one: stop the board, move `board.db`, `board.db-wal` and `board.db-shm` out of the data folder, copy the backup to `board.db`, and start the older version of the program.
 
 ## Update the Board
 
-**Board settings** shows the version. **Check for updates** asks GitHub for the latest release, and **Update and restart** installs it. The board never checks or updates by itself.
+The footer of every page and **Board settings** show the version. The footer also links to the release notes. **Check for updates** asks GitHub for the latest release, and **Update and restart** installs it. The board never checks or updates by itself.
 
 * The download must match the checksum published with the release. Only then does it replace `Ilgampan.exe`.
 * The board is away for a few seconds and starts again with the same options. If the new version doesn't start, the old one comes back.
