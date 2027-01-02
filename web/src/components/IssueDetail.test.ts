@@ -470,3 +470,31 @@ it("clicks a task checkbox directly in the description, and reloads on 409 confl
   expect((await card.findByRole("alert")).textContent).toContain("has changed since");
   expect(onChanged).toHaveBeenLastCalledWith();
 });
+
+it("shows what each edit of the description changed", async () => {
+  store.updateIssue(id, { body: "one\ntwo" });
+  store.updateIssue(id, { body: "one\n2" });
+  store.updateIssue(id, { body: "one\n2\nthree" });
+  render(IssueDetail, { issue: fetched(), onChanged: vi.fn() });
+  const buttons = screen.getAllByRole("button", { name: "Show changes" });
+  expect(screen.queryByRole("group", { name: "Changes of the description" })).toBeNull();
+
+  const shown = () => screen.getByRole("group", { name: "Changes of the description" });
+  await fireEvent.click(buttons.at(-2)!);
+  expect([...shown().querySelectorAll("del")].map((e) => e.textContent)).toEqual(["two"]);
+  expect([...shown().querySelectorAll("ins")].map((e) => e.textContent)).toEqual(["2"]);
+  await fireEvent.click(button("Hide changes"));
+
+  await fireEvent.click(buttons.at(-1)!);
+  expect(shown().querySelector("del")).toBeNull();
+  expect(shown().querySelector("ins")!.textContent).toBe("three");
+});
+
+it("says that an agent started work on an issue that already was in progress", () => {
+  const event = { id: 9999, author: "agent", agent_name: "w1", created_at: "2099-01-01T00:00:00Z" } as const;
+  const events = [{ ...event, kind: "status", old: "in_progress", new: "in_progress" } as const];
+  render(IssueDetail, { issue: { ...issue, events }, onChanged: vi.fn() });
+  const item = within(screen.getByRole("list", { name: "Changes" })).getByRole("listitem");
+  expect(item.textContent).toContain("started work on this");
+  expect(item.textContent).not.toContain("changed the status");
+});

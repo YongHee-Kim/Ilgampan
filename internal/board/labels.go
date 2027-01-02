@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -101,12 +102,34 @@ func (b *Board) UpdateLabel(ctx context.Context, id int64, u db.LabelUpdate) (db
 
 // DeleteLabel deletes a label and removes it from its issues.
 func (b *Board) DeleteLabel(ctx context.Context, id int64) error {
+	return b.deleteLabel(ctx, user, id)
+}
+
+// AgentDeleteLabel deletes a label that no issue has. Only the user can delete
+// one that is in use, because that changes every issue and can't be undone.
+func (b *Board) AgentDeleteLabel(ctx context.Context, agentName string, id int64) error {
+	c := checker{}
+	c.line(&agentName, "agent name", maxAgentName)
+	if c.err != nil {
+		return c.err
+	}
+	return b.deleteLabel(ctx, db.Actor{Author: db.AuthorAgent, AgentName: agentName}, id)
+}
+
+func (b *Board) deleteLabel(ctx context.Context, by db.Actor, id int64) error {
 	var l db.Label
 	err := b.update(ctx, func(w *db.Writer) (err error) {
 		if l, err = getLabel(ctx, w.Reader, id); err != nil {
 			return err
 		}
-		return w.DeleteLabel(ctx, user, id)
+		if by.Author == db.AuthorAgent && l.IssueCount > 0 {
+			issues := "1 issue has"
+			if l.IssueCount > 1 {
+				issues = fmt.Sprintf("%d issues have", l.IssueCount)
+			}
+			return problem(KindConflict, nil, `%s the label "%s", so an agent can't delete it. The user can, in the project settings.`, issues, l.Name)
+		}
+		return w.DeleteLabel(ctx, by, id)
 	})
 	if err != nil {
 		return err

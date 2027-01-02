@@ -30,6 +30,7 @@ type IssueFilter struct {
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means all
 	Offset    int    // Number of matching issues to skip
+	ByNumber  bool   // Lowest number first. Updates don't change this order
 }
 
 // CommentRange selects comments of one issue. The zero value means all.
@@ -54,10 +55,13 @@ type IssueDetail struct {
 	// Attachment.StoredName. It doesn't exist until the issue has a file.
 	MediaDir string
 
-	// These are only for the page, so they are nil unless all comments were
+	// Events is the history, oldest first. It is nil if CommentRange.AfterID is
+	// set.
+	Events []db.IssueEvent
+	// MentionedIn has the other issues of the project that mention this one, by
+	// number. It is only for the page, so it is nil unless all comments were
 	// asked for.
-	Events      []db.IssueEvent // Oldest first
-	MentionedIn []IssueRef      // Other issues of the project that mention this one, by number
+	MentionedIn []IssueRef
 }
 
 // Projects returns all projects by name, with their issue counts.
@@ -65,7 +69,7 @@ func (b *Board) Projects(ctx context.Context) ([]db.Project, error) {
 	return b.db.ListProjects(ctx)
 }
 
-// Issues returns the issues that match f, latest update first.
+// Issues returns the issues that match f, in the order of [db.Reader.ListIssues].
 func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, error) {
 	c := checker{}
 	c.line(&f.Label, "label", maxLabel)
@@ -114,6 +118,7 @@ func (b *Board) Issues(ctx context.Context, f IssueFilter) ([]db.IssueSummary, e
 			Inbox:     f.Inbox,
 			Limit:     f.Limit,
 			Offset:    f.Offset,
+			ByNumber:  f.ByNumber,
 		})
 		return err
 	})
@@ -174,10 +179,12 @@ func (b *Board) readIssue(ctx context.Context, r *db.Reader, id int64, cr Commen
 			return IssueDetail{}, err
 		}
 	}
-	if cr == (CommentRange{}) {
+	if cr.AfterID == 0 {
 		if d.Events, err = r.ListIssueEvents(ctx, id); err != nil {
 			return IssueDetail{}, err
 		}
+	}
+	if cr == (CommentRange{}) {
 		if d.MentionedIn, err = mentionedIn(ctx, r, d.Issue); err != nil {
 			return IssueDetail{}, err
 		}

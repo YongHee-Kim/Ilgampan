@@ -59,6 +59,18 @@
     return result;
   });
 
+  /** The description after each edit, by event id. An event only has the text before, so the next one tells. */
+  const edited = $derived.by(() => {
+    const result = new Map<number, string>();
+    let after = issue.body;
+    for (const event of issue.events.toReversed()) {
+      if (event.kind !== "body") continue;
+      result.set(event.id, after);
+      after = event.old;
+    }
+    return result;
+  });
+
   // Key 0 is the issue body. A list keeps its identity while its files stay the same, so players keep playing.
   let previous: Record<number, Attachment[]> = {};
   const filesOf = $derived.by(() => {
@@ -219,7 +231,7 @@
       <ol class="mb-4 flex flex-col gap-3" aria-label="Timeline" bind:this={timeline}>
         {#each entries as entry (entry.key)}
           {#if "events" in entry}
-            <li><IssueDetailEvents events={entry.events} /></li>
+            <li><IssueDetailEvents events={entry.events} {edited} /></li>
           {:else}
             {const comment = $derived(entry.comment)}
             {const files = $derived(filesOf[comment.id] ?? NONE)}

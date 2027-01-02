@@ -1,6 +1,7 @@
 <script lang="ts">
   // One file that isn't compared with another.
   import type { Attachment } from "../lib/types";
+  import MediaPreviewDownload from "./MediaPreviewDownload.svelte";
   import MediaPreviewFullSize from "./MediaPreviewFullSize.svelte";
   import MediaPreviewPlayer from "./MediaPreviewPlayer.svelte";
   import MediaPreviewProblem from "./MediaPreviewProblem.svelte";
@@ -17,6 +18,8 @@
   let large = $state(false);
 
   const type = $derived(attachment.media_type);
+  /** The board serves these so that they can't act as the user. */
+  const isWebPage = $derived(/\.html?$/i.test(attachment.filename));
   const label = $derived(attachment.version ? `${attachment.version}, ${attachment.filename}` : attachment.filename);
 </script>
 
@@ -50,6 +53,13 @@
     <p>
       {#if attachment.version}<span class="mr-1">{attachment.version}:</span>{/if}
       <MediaPreviewProblem {attachment} onback={() => (failedId = null)} />
+    </p>
+  {:else if isWebPage}
+    <p>
+      {#if attachment.version}<span class="mr-1">{attachment.version}:</span>{/if}
+      <a class="break-all text-accent hover:underline" href={attachment.url} target="_blank" rel="noopener">Open {attachment.filename}</a>
+      <span class="text-muted" aria-hidden="true">·</span>
+      <MediaPreviewDownload {attachment} />
     </p>
   {:else}
     {#key attachment.id}

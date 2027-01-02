@@ -94,7 +94,7 @@ func TestOnlyKnownMediaIsInline(t *testing.T) {
 	for name, want := range map[string]string{
 		"a.png": "image/png", "a.JPG": "image/jpeg", "a.mp4": "video/mp4", "a.mov": "video/quicktime", "a.ogg": "audio/ogg",
 		"a.html.png": "image/png",
-		"a.html":     "", "a.htm": "", "a.svg": "", "A.SVG": "", "a.png.svg": "", "a.xhtml": "", "a.xml": "", "a.js": "", "a.pdf": "",
+		"a.svg":      "", "A.SVG": "", "a.png.svg": "", "a.xhtml": "", "a.xml": "", "a.js": "", "a.pdf": "",
 		"a.svg.": "", "svg": "", ".svg": "", "a.mid": "", "a.한글": "",
 	} {
 		a := e.uploaded(file(name, script))
@@ -109,6 +109,30 @@ func TestOnlyKnownMediaIsInline(t *testing.T) {
 		}
 		if r.header.Get("X-Content-Type-Options") != "nosniff" || string(r.body) != script {
 			t.Errorf("%s: %v %q", name, r.header, r.body)
+		}
+	}
+}
+
+// TestHTMLOpensInASandbox checks that an HTML file opens as a page, but can't
+// use the board as the user.
+func TestHTMLOpensInASandbox(t *testing.T) {
+	e := newEnv(t, testLimit)
+	e.issue()
+	for _, name := range []string{"a.html", "A.HTML", "report.htm"} {
+		r := e.get(e.uploaded(file(name, "<script>alert(1)</script>")).URL)
+		kind, _, err := mime.ParseMediaType(r.header.Get("Content-Disposition"))
+		if err != nil || kind != "inline" || r.header.Get("Content-Type") != "text/html" {
+			t.Errorf("%s: %q, %q, %v", name, kind, r.header.Get("Content-Type"), err)
+		}
+		policies := r.header.Values("Content-Security-Policy")
+		if len(policies) != 1 || !strings.HasPrefix(policies[0], "sandbox ") || strings.Contains(policies[0], "allow-same-origin") || strings.Contains(policies[0], "allow-top-navigation") {
+			t.Errorf("%s: policy %q", name, policies)
+		}
+	}
+	// This is what the browser sends for a page in such a sandbox.
+	for _, mode := range []string{"cors", "no-cors"} {
+		if r := e.get("/api/issues", "Origin", "null", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", mode); r.status != 403 {
+			t.Errorf("reading with %s: %d", mode, r.status)
 		}
 	}
 }

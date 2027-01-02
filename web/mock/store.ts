@@ -600,6 +600,8 @@ export class MockStore {
     for (const kind of ["title", "status", "assignee"] as const) {
       if (issue[kind] !== before[kind]) this.addEvent(issue, by, kind, before[kind], issue[kind]);
     }
+    if (issue.body !== before.body) this.addEvent(issue, by, "body", before.body, "");
+    if (issue.repo_ref !== before.repo_ref) this.addEvent(issue, by, "repo_ref", before.repo_ref, issue.repo_ref);
     const names = this.labelsOf(issue).map((l) => l.name);
     for (const name of before.names) if (!names.includes(name)) this.addEvent(issue, by, "label_removed", name, "");
     for (const name of names) if (!before.names.includes(name)) this.addEvent(issue, by, "label_added", "", name);

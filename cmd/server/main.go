@@ -38,7 +38,18 @@ func main() {
 	if err != nil {
 		os.Exit(2) // Already printed, with the usage.
 	}
-	if err := run(opts); err != nil {
+	if opts.version {
+		fmt.Println(version)
+		return
+	}
+	err = run(opts)
+	if next := pending.Load(); next != nil {
+		if err != nil {
+			log.Printf("Stopping for the update: %v", err)
+		}
+		err = startNewVersion(*next, opts.port)
+	}
+	if err != nil {
 		log.Fatalf("Error: %v", err)
 	}
 }
@@ -48,6 +59,7 @@ type options struct {
 	data        string // Empty means the folder beside the executable.
 	maxUploadMB int64
 	noWindow    bool
+	version     bool
 	open        string // Optional ilgampan:// URI to open in the window.
 }
 
@@ -66,6 +78,7 @@ func parseFlags(args []string) (options, error) {
 	flags.StringVar(&o.data, "data", "", `full path of the data folder (default: %LOCALAPPDATA%\Ilgampan)`)
 	flags.Int64Var(&o.maxUploadMB, "max-upload-mb", 100, "maximum size of one file, in MB")
 	flags.BoolVar(&o.noWindow, "no-window", false, "run without opening a window")
+	flags.BoolVar(&o.version, "version", false, "print the version and stop")
 	flags.StringVar(&o.open, "open", "", "open a board link (e.g. ilgampan://issues/slug/1)")
 	if err := flags.Parse(filtered); err != nil {
 		return o, err
@@ -115,20 +128,23 @@ func run(opts options) error {
 	}
 	defer closeBoard()
 
-	handler := newHandler(ln, b, hub, dataDir, opts.data != "", nil)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	handler := newHandler(ln, b, hub, dataDir, opts.data != "", nil, stop)
 
+	log.Printf("Version:      %s", version)
 	log.Printf("Board:        http://%s", ln.Addr())
 	log.Printf("Data folder:  %s", dataDir)
 	log.Printf("Upload limit: %d MB per file", opts.maxUploadMB)
 	log.Printf("Press Ctrl+C to stop.")
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	context.AfterFunc(ctx, stop) // A second Ctrl+C then ends the program at once.
 	return serve(ctx, ln, handler, hub)
 }
 
-func newHandler(ln net.Listener, b *board.Board, hub *events.Hub, dataDir string, overriddenByFlag bool, pickFolder folderPickerFunc) http.Handler {
+// newHandler combines all routes. An update calls restart to end the program.
+func newHandler(ln net.Listener, b *board.Board, hub *events.Hub, dataDir string, overriddenByFlag bool, pickFolder folderPickerFunc, restart func()) http.Handler {
+	go removeOldVersion()
 	return api.New(
 		api.Config{
 			Port:   ln.Addr().(*net.TCPAddr).Port,
@@ -139,6 +155,7 @@ func newHandler(ln net.Listener, b *board.Board, hub *events.Hub, dataDir string
 		api.PlayerRoutes(dataDir),
 		mcp.Routes(b),
 		settingsRoutes(b, dataDir, overriddenByFlag, pickFolder),
+		newUpdater(restart).routes,
 	)
 }
 

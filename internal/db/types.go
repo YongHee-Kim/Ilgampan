@@ -141,7 +141,7 @@ type EventKind string
 
 // The kinds of event.
 const (
-	EventStatus       EventKind = "status"
+	EventStatus       EventKind = "status" // Old and New are both in_progress if an agent claimed the issue
 	EventTitle        EventKind = "title"
 	EventAssignee     EventKind = "assignee"
 	EventLabelAdded   EventKind = "label_added"
@@ -232,6 +232,7 @@ type IssueFilter struct {
 	Inbox     bool   // Only issues waiting on an agent
 	Limit     int    // Zero means no limit
 	Offset    int    // Number of matching rows to skip
+	ByNumber  bool   // Lowest number first, whatever Query is
 }
 
 // Comment is a comment with its checklist.

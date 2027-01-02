@@ -27,7 +27,7 @@ const instructions = `A local board where agents post work and one person, the u
 
 Issue numbers start at #1 in each project, so get_issue, update_issue, post_review, and reply_issue take project (slug) and number.
 
-To poll, call list_issues with inbox=true, and project if you know its slug. It lists issues waiting on an agent (including open agent-created tasks assigned to agent); get_issue shows why. Call reply_issue with status=in_progress when you claim a task so it leaves the inbox and no other agent picks it up. Use update_issue to revise title, body, or repo_ref on an agent-created open/in_progress issue (pass expected_body when editing an existing body).
+To poll, call list_issues with inbox=true, and project if you know its slug. It lists issues waiting on an agent (including open agent-created tasks assigned to agent); get_issue shows why. Claim a task with reply_issue, status=in_progress and your agent_name: it leaves the inbox, and other agents are refused. To hand it over, set it to open. Use update_issue to revise title, body, or repo_ref on an agent-created open/in_progress issue (pass expected_body when editing an existing body).
 
 Before post_review, check the environment variable ORCA_AGENT_SESSION_ID. If it is set, pass it as session_id: the verdict then wakes your session, so don't poll.
 
@@ -59,30 +59,40 @@ func newServer(b *board.Board) *sdk.Server {
 		Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}},
 	})
 	t := tools{b}
-	addTool(s, "list_issues", true, "List issues, latest update first.", listSchema, t.listIssues)
-	addTool(s, "get_issue", true, "Read an issue with its latest 10 comments. "+
+	addTool(s, "list_issues", reads, "List issues, latest update first. With q, number and title matches come first.", listSchema, t.listIssues)
+	addTool(s, "get_issue", reads, "Read an issue with its latest 10 comments. "+
 		"Files are in the Media folder under the names shown, such as 109.wav.", getSchema, t.getIssue)
-	addTool(s, "create_issue", false, "Create an issue.", createSchema, t.createIssue)
-	addTool(s, "update_issue", false, "Update title, body, or repo_ref of an agent-created issue.", updateIssueSchema, t.updateIssue)
-	addTool(s, "post_review", false, "Ask the user to review work on an issue. Copies the files to the board, "+
+	addTool(s, "create_issue", writes, "Create an issue.", createSchema, t.createIssue)
+	addTool(s, "update_issue", writes, "Update title, body, or repo_ref of an agent-created issue.", updateIssueSchema, t.updateIssue)
+	addTool(s, "post_review", writes, "Ask the user to review work on an issue. Copies the files to the board, "+
 		"sets the status to review and replaces a review still waiting. If a file fails, nothing is posted.", reviewSchema, t.postReview)
-	addTool(s, "reply_issue", false, "Comment on an issue, which takes it out of the inbox.", replySchema, t.replyIssue)
-	addTool(s, "manage_labels", false, "List, create, update, or delete labels of a project.", labelSchema, t.manageLabels)
+	addTool(s, "reply_issue", writes, "Comment on an issue, which takes it out of the inbox.", replySchema, t.replyIssue)
+	addTool(s, "manage_labels", destroys, "List, create, update, or delete labels of a project. A label that an issue has can't be deleted.", labelSchema, t.manageLabels)
 	return s
 }
+
+// effect is what clients are told about a tool. They may use it to decide when
+// to ask the user first.
+type effect int
+
+const (
+	reads    effect = iota
+	writes          // Only adds something, or changes it with a history
+	destroys        // Can delete something for good
+)
 
 // addTool registers a tool that returns plain text. It uses the SDK's low-level
 // method because the generic one answers wrong parameters with messages that
 // don't name the valid ones. Neither an output schema nor structured content is
 // ever sent, as with the output type any.
-func addTool[In any](s *sdk.Server, name string, readOnly bool, description string, input *schema, run func(context.Context, In) (string, error)) {
+func addTool[In any](s *sdk.Server, name string, effect effect, description string, input *schema, run func(context.Context, In) (string, error)) {
 	s.AddTool(&sdk.Tool{
 		Name:        name,
 		Description: description,
 		InputSchema: input,
 		Annotations: &sdk.ToolAnnotations{
-			ReadOnlyHint:    readOnly,
-			DestructiveHint: new(false),
+			ReadOnlyHint:    effect == reads,
+			DestructiveHint: new(effect == destroys),
 			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, req *sdk.CallToolRequest) (result *sdk.CallToolResult, _ error) {
@@ -129,6 +139,7 @@ type listInput struct {
 	Inbox    bool      `json:"inbox"`
 	Limit    *int      `json:"limit"`
 	Offset   *int      `json:"offset"`
+	Sort     string    `json:"sort"`
 }
 
 var (
@@ -146,6 +157,7 @@ var listSchema = object(nil, properties{
 	"inbox":    {Type: "boolean", Description: "Only issues waiting on an agent"},
 	"limit":    {Type: "integer", Description: "1-100, default 20"},
 	"offset":   {Type: "integer", Description: "Number of issues to skip for pagination (0 or more)"},
+	"sort":     oneOf("Default updated. Use number (lowest first) to read many pages: updates don't move issues between them", "updated", "number"),
 })
 
 func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
@@ -167,6 +179,9 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 		}
 		offset = *in.Offset
 	}
+	if in.Sort != "" && in.Sort != "updated" && in.Sort != "number" {
+		return "", invalid("The sort must be updated or number.")
+	}
 	// One extra shows whether there are more.
 	issues, err := t.b.Issues(ctx, board.IssueFilter{
 		Project:  in.Project,
@@ -177,6 +192,7 @@ func (t tools) listIssues(ctx context.Context, in listInput) (string, error) {
 		Inbox:    in.Inbox,
 		Limit:    limit + 1,
 		Offset:   offset,
+		ByNumber: in.Sort == "number",
 	})
 	if err != nil {
 		return "", err
@@ -388,7 +404,7 @@ var replySchema = object([]string{"project", "number", "body"}, properties{
 	"body":       text(""),
 	"status":     oneOf("Leave out to keep it, as you must while a review is waiting. closed is allowed after amber or on an agent-created non-review task not assigned to or waiting on the user", "open", "in_progress", "blocked", "closed"),
 	"labels":     list("Replaces all labels; leave out to keep them", text("")),
-	"assignee":   oneOf("Leave out to keep it; empty clears it", "", "user", "agent"),
+	"assignee":   oneOf("Leave out to keep it, as you must if it is user; empty clears it", "", "user", "agent"),
 	"agent_name": agentName,
 })
 
@@ -435,6 +451,7 @@ type labelInput struct {
 	NewName     *string `json:"new_name"`
 	Colour      *string `json:"colour"`
 	Description *string `json:"description"`
+	AgentName   string  `json:"agent_name"`
 }
 
 var labelSchema = object([]string{"project", "action"}, properties{
@@ -444,6 +461,7 @@ var labelSchema = object([]string{"project", "action"}, properties{
 	"new_name":    text("New label name (for update)"),
 	"colour":      text("Hex colour like #d73a4a (default #ededed for create)"),
 	"description": text("Short description of the label"),
+	"agent_name":  agentName,
 })
 
 func (t tools) manageLabels(ctx context.Context, in labelInput) (string, error) {
@@ -505,7 +523,7 @@ func (t tools) manageLabels(ctx context.Context, in labelInput) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		if err := t.b.DeleteLabel(ctx, target.ID); err != nil {
+		if err := t.b.AgentDeleteLabel(ctx, in.AgentName, target.ID); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Deleted label %q from [proj:%s]", target.Name, p.Slug), nil

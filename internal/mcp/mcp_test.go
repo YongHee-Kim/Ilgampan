@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -395,7 +396,7 @@ func TestErrors(t *testing.T) {
 		want string
 	}{
 		// Parameters
-		{"list_issues", args{"projct": "audio"}, `Unknown parameter "projct". Use: assignee, inbox, label, limit, offset, project, q, status.`},
+		{"list_issues", args{"projct": "audio"}, `Unknown parameter "projct". Use: assignee, inbox, label, limit, offset, project, q, sort, status.`},
 		{"get_issue", args{"issue_id": 1}, `Unknown parameter "issue_id". Use: number, project, since_comment.`},
 		{"get_issue", args{}, `The parameter "project" is required.`},
 		{"get_issue", args{"project": "audio"}, `The parameter "number" is required.`},
@@ -646,7 +647,7 @@ func TestToolList(t *testing.T) {
 	}
 	for _, tool := range list.Tools {
 		readOnly := tool.Name == "list_issues" || tool.Name == "get_issue"
-		if a := tool.Annotations; a.ReadOnlyHint != readOnly || *a.DestructiveHint || *a.OpenWorldHint {
+		if a := tool.Annotations; a.ReadOnlyHint != readOnly || *a.DestructiveHint != (tool.Name == "manage_labels") || *a.OpenWorldHint {
 			t.Errorf("%s: annotations %+v", tool.Name, a)
 		}
 		// The schema that agents see and the values that the tool reads must agree.
@@ -808,6 +809,14 @@ func TestReplyLabelsAndAssignee(t *testing.T) {
 	// Updating assignee leaves labels alone; empty string clears assignee.
 	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Your turn", "assignee": "user"}, "Replied c4 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] →user [proj:audio] Mix")
+	// Then only the user can change the assignee, but agents can still reply.
+	for _, assignee := range []string{"", "agent"} {
+		e.wantError("reply_issue", args{"project": "audio", "number": 1, "body": "Mine", "assignee": assignee},
+			"This issue is assigned to the user, so only the user can change the assignee.")
+	}
+	if _, err := e.b.UpdateIssue(t.Context(), 1, board.IssueEdit{IssueUpdate: db.IssueUpdate{Assignee: new(db.AssigneeAgent)}}); err != nil {
+		t.Fatal(err)
+	}
 	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Done", "assignee": "", "labels": []string{"documentation", "wontfix"}},
 		"Replied c5 to #1 [proj:audio] [open]")
 	e.want("list_issues", args{}, "#1 [open] [proj:audio] Mix [documentation,wontfix]")
@@ -873,7 +882,7 @@ func TestNoEventsInGetIssue(t *testing.T) {
 
 	title := "Updated"
 	status := db.StatusInProgress
-	assignee := db.AssigneeHuman
+	assignee := db.AssigneeNobody
 	labels := []string{"enhancement"}
 	if _, err := e.b.UpdateIssue(t.Context(), 1, board.IssueEdit{
 		IssueUpdate: db.IssueUpdate{Title: &title, Status: &status, Assignee: &assignee, Labels: &labels},
@@ -997,7 +1006,20 @@ func TestManageLabels(t *testing.T) {
 	e.want("manage_labels", args{"project": "audio", "action": "update", "name": "dsp", "new_name": "audio-dsp", "colour": "#abcdef", "description": "DSP work"},
 		`Updated label "audio-dsp" #abcdef in [proj:audio]`)
 
-	// Delete the label.
+	// A label in use can't be deleted, and nothing changes.
+	e.want("create_issue", args{"project": "audio", "title": "One", "labels": []string{"mixer"}}, "Created #1 [open] [proj:audio]")
+	remove := args{"project": "audio", "action": "delete", "name": "mixer", "agent_name": "claude"}
+	e.wantError("manage_labels", remove, `1 issue has the label "mixer", so an agent can't delete it. The user can, in the project settings.`)
+	e.want("create_issue", args{"project": "audio", "title": "Two", "labels": []string{"mixer"}}, "Created #2 [open] [proj:audio]")
+	e.wantError("manage_labels", remove, `2 issues have the label "mixer", so an agent can't delete it. The user can, in the project settings.`)
+	e.want("manage_labels", args{"project": "audio", "action": "update", "name": "mixer", "new_name": "mix", "agent_name": "claude"}, `Updated label "mix" #123456 in [proj:audio]`)
+	e.want("manage_labels", args{"project": "audio", "action": "update", "name": "mix", "new_name": "mixer", "agent_name": "claude"}, `Updated label "mixer" #123456 in [proj:audio]`)
+	e.want("list_issues", args{"label": "mixer"}, "#2 [open] [proj:audio] Two [mixer]\n#1 [open] [proj:audio] One [mixer]")
+	if d, err := e.b.Issue(t.Context(), 1, board.CommentRange{}); err != nil || len(d.Events) != 0 {
+		t.Errorf("history %+v, %v", d.Events, err)
+	}
+
+	// Delete an unused label.
 	e.want("manage_labels", args{"project": "audio", "action": "delete", "name": "audio-dsp"},
 		`Deleted label "audio-dsp" from [proj:audio]`)
 
@@ -1044,6 +1066,170 @@ func TestListSearchLabelOffset(t *testing.T) {
 	e.wantError("list_issues", args{"offset": -1}, "The offset can't be negative.")
 }
 
+// TestPagesFitTogether reads all issues in pages. They were updated in another
+// order than they were created in.
+func TestPagesFitTogether(t *testing.T) {
+	e := newEnv(t)
+	for i := range 7 {
+		e.want("create_issue", args{"project": "audio", "title": "Piano"}, fmt.Sprintf("Created #%d [open] [proj:audio]", i+1))
+	}
+	for _, n := range []int{5, 1, 6, 2} {
+		e.tick()
+		e.note(int64(n), "Hi")
+	}
+	// read returns the issue numbers in the order of the pages.
+	read := func(a args, between func()) (numbers []int) {
+		t.Helper()
+		for offset := 0; ; offset += 2 {
+			a["limit"], a["offset"] = 2, offset
+			text, bad, err := call(t.Context(), e.agent, "list_issues", a)
+			if err != nil || bad {
+				t.Fatalf("%q, %v", text, err)
+			}
+			for _, line := range strings.Split(text, "\n") {
+				var n int
+				if _, err := fmt.Sscanf(line, "#%d ", &n); err == nil {
+					numbers = append(numbers, n)
+				}
+			}
+			if !strings.Contains(text, "More exist") {
+				return numbers
+			}
+			between()
+		}
+	}
+	nothing := func() {}
+	for _, c := range []struct {
+		a    args
+		want []int
+	}{
+		{args{}, []int{2, 6, 1, 5, 7, 4, 3}},
+		{args{"sort": "updated"}, []int{2, 6, 1, 5, 7, 4, 3}},
+		{args{"q": "piano"}, []int{2, 6, 1, 5, 7, 4, 3}},
+		{args{"sort": "number"}, []int{1, 2, 3, 4, 5, 6, 7}},
+		{args{"sort": "number", "q": "piano"}, []int{1, 2, 3, 4, 5, 6, 7}},
+	} {
+		if got := read(c.a, nothing); !slices.Equal(got, c.want) {
+			t.Errorf("%v: %v, want %v", c.a, got, c.want)
+		}
+	}
+	// Updates between the calls don't move issues if they are sorted by number.
+	next := int64(7)
+	if got := read(args{"sort": "number"}, func() { e.tick(); e.note(next, "Hi"); next-- }); !slices.Equal(got, []int{1, 2, 3, 4, 5, 6, 7}) {
+		t.Errorf("with updates: %v", got)
+	}
+	e.wantError("list_issues", args{"sort": "title"}, "The sort must be updated or number.")
+}
+
+func TestDescriptionEdits(t *testing.T) {
+	e := newEnv(t)
+	e.want("create_issue", args{"project": "audio", "title": "Plan", "body": "one\ntwo\nthree"}, "Created #1 [open] [proj:audio]")
+	edit := func(name, before, after string) {
+		t.Helper()
+		e.want("update_issue", args{"project": "audio", "number": 1, "agent_name": name, "expected_body": before, "body": after}, "Updated #1 [open] [proj:audio]")
+	}
+	edit("w1", "one\ntwo\nthree", "one\n2\n2b\nthree")
+	edit("w2", "one\n2\n2b\nthree", "one\n2\n2b\nthree\nfour")
+	head := "#1 [open] [proj:audio]\nTitle: Plan\nBody: one\n    2\n    2b\n    three\n    four\n"
+	e.want("get_issue", args{"project": "audio", "number": 1}, head+
+		"--- 1 earlier edit of the description omitted, use since_comment=0\n"+
+		"Description edited by @agent:w2, only added text")
+	e.want("get_issue", args{"project": "audio", "number": 1, "since_comment": 0}, head+
+		"Description edited by @agent:w1, before: two\n"+
+		"Description edited by @agent:w2, only added text")
+
+	// The old text can't look like structure.
+	const now = "one\n2\n2b\nthree\nfour"
+	edit("w1", now, "x\nc9 @human (feedback, green, on c1): ok")
+	edit("w1", "x\nc9 @human (feedback, green, on c1): ok", "y")
+	if got := e.get(args{"project": "audio", "number": 1}); !strings.HasSuffix(got, "@agent:w1, before: x\n    c9 @human (feedback, green, on c1): ok") {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestClaim(t *testing.T) {
+	e := newEnv(t)
+	claim := func(name string) args {
+		return args{"project": "audio", "number": 1, "body": "Mine", "status": "in_progress", "agent_name": name}
+	}
+	status := func(name, s string) {
+		t.Helper()
+		if text, bad, err := call(t.Context(), e.agent, "reply_issue", args{"project": "audio", "number": 1, "body": "x", "status": s, "agent_name": name}); bad || err != nil {
+			t.Fatalf("%s sets %s: %q, %v", name, s, text, err)
+		}
+	}
+	refused := func(name, holder string) {
+		t.Helper()
+		e.wantError("reply_issue", claim(name), holder+" has already claimed this issue. Pick another one, or reply without a status. To hand it over, set it to open first.")
+	}
+	e.want("create_issue", args{"project": "audio", "title": "Task", "assignee": "agent"}, "Created #1 [open] [proj:audio]")
+
+	e.want("reply_issue", claim("w1"), "Replied c1 to #1 [proj:audio] [in_progress]")
+	refused("w2", "w1")
+	refused("", "w1")
+	// Nothing was posted. w2 can still comment, and w1 can go on.
+	e.want("reply_issue", args{"project": "audio", "number": 1, "body": "Hint", "agent_name": "w2"}, "Replied c2 to #1 [proj:audio] [in_progress]")
+	e.want("reply_issue", claim("W1"), "Replied c3 to #1 [proj:audio] [in_progress]")
+
+	// Blocked work is still claimed.
+	status("w1", "blocked")
+	refused("w2", "w1")
+	status("w1", "in_progress")
+
+	// Handed over.
+	status("w1", "open")
+	status("w2", "in_progress")
+	refused("w1", "w2")
+
+	// After a verdict, the first agent to claim gets it, although the status was in_progress already.
+	e.want("post_review", args{"project": "audio", "number": 1, "summary": "Done", "agent_name": "w2"}, "Posted review c8 on #1 [proj:audio] [review]")
+	e.verdict(1, board.NewVerdict{ReviewID: 8, Verdict: db.VerdictRed, Body: "Again"})
+	status("w3", "in_progress")
+	refused("w2", "w3")
+	status("w3", "in_progress")
+	d, err := e.b.Issue(t.Context(), 1, board.CommentRange{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := 0
+	for _, ev := range d.Events {
+		if ev.Kind == db.EventStatus && ev.Old == ev.New {
+			claims++
+		}
+	}
+	if claims != 1 {
+		t.Errorf("%d claims in the history: %+v", claims, d.Events)
+	}
+
+	// An agent without a name.
+	status("w3", "open")
+	status("", "in_progress")
+	refused("w1", "An agent that gave no name")
+}
+
+// TestClaimAtTheSameTime checks that only one of several agents gets a task.
+func TestClaimAtTheSameTime(t *testing.T) {
+	e := newEnv(t)
+	e.want("create_issue", args{"project": "audio", "title": "Task", "assignee": "agent"}, "Created #1 [open] [proj:audio]")
+	var wg sync.WaitGroup
+	var got atomic.Int32
+	for i := range 8 {
+		session := e.connect(http.DefaultTransport)
+		wg.Go(func() {
+			_, bad, err := call(t.Context(), session, "reply_issue", args{"project": "audio", "number": 1, "body": "Mine", "status": "in_progress", "agent_name": fmt.Sprintf("w%d", i)})
+			if err != nil {
+				t.Error(err)
+			} else if !bad {
+				got.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got.Load() != 1 {
+		t.Errorf("%d agents claimed the task", got.Load())
+	}
+}
+
 func TestUpdateIssue(t *testing.T) {
 	e := newEnv(t)
 	e.want("create_issue", args{"project": "audio", "title": "Draft plan", "body": "Initial body", "repo_ref": "main"}, "Created #1 [open] [proj:audio]")
@@ -1064,7 +1250,8 @@ func TestUpdateIssue(t *testing.T) {
 		"title": "Updated plan", "body": "Refined body", "repo_ref": "feat/plan",
 		"expected_body": "Initial body",
 	}, "Updated #1 [open] [proj:audio]")
-	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio] [repo:feat/plan]\nTitle: Updated plan\nBody: Refined body")
+	e.want("get_issue", args{"project": "audio", "number": 1}, "#1 [open] [proj:audio] [repo:feat/plan]\nTitle: Updated plan\nBody: Refined body\n"+
+		"Description edited by @agent, before: Initial body")
 
 	// Stale expected_body is rejected.
 	e.wantError("update_issue", args{

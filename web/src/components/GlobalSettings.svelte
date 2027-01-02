@@ -13,6 +13,7 @@
   } from "../lib/api";
   import { showToast } from "../lib/toast.svelte";
   import type { BackupStatus, GlobalSettings, MediaType, MigrationStatus } from "../lib/types";
+  import BoardUpdate from "./BoardUpdate.svelte";
   import { buttonClass, inputClass, primaryClass } from "./IssueListShared";
 
   const uid = $props.id();
@@ -233,6 +234,8 @@
 
 <div class="space-y-6">
   <h1 class="text-lg font-semibold">Board settings</h1>
+
+  <BoardUpdate />
 
   {#if loadError}
     <p class="rounded-md border border-fail bg-fail-soft px-3 py-2 text-fail" role="alert">{loadError}</p>

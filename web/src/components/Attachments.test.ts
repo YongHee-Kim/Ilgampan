@@ -4,7 +4,7 @@ import { playback } from "../lib/playback.svelte";
 import type { Attachment } from "../lib/types";
 import Attachments from "./Attachments.svelte";
 
-const TYPES = { ".wav": "audio", ".png": "image", ".mp4": "video", ".mid": "other" } as const;
+const TYPES = { ".wav": "audio", ".png": "image", ".mp4": "video", ".mid": "other", ".html": "other" } as const;
 
 let nextId = 1;
 function file(name: string, set = "", version = ""): Attachment {
@@ -165,4 +165,12 @@ it("shows a sound set on one line without a frame, and frames the others", () =>
   expect(within(sound).getByRole("button", { name: "Add timestamp" }).title).toContain("key T");
   expect(sound.classList.contains("border")).toBe(false);
   expect(pictures.classList.contains("border")).toBe(true);
+});
+
+it("opens an HTML file in a new tab, and still offers the download", () => {
+  render(Attachments, { attachments: [file("report.html")] });
+  const open = screen.getByRole<HTMLAnchorElement>("link", { name: "Open report.html" });
+  expect(open.target).toBe("_blank");
+  expect(open.hasAttribute("download")).toBe(false);
+  expect(screen.getByRole<HTMLAnchorElement>("link", { name: "Download report.html" }).download).toBe("report.html");
 });

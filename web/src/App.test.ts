@@ -264,3 +264,24 @@ describe("with two projects that both have a #1", () => {
     expect(location.hash).toBe("#/issues/other/2");
   });
 });
+
+it("opens new tabs of the board's own window in the browser", async () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("chrome", { webview: { postMessage } });
+  try {
+    render(App);
+    await screen.findByText("Nothing to review.");
+    const link = document.createElement("a");
+    link.href = "/api/media/1";
+    document.body.append(link);
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await fireEvent.click(link);
+    expect(postMessage).not.toHaveBeenCalledWith(expect.stringContaining("open-external"));
+    link.target = "_blank";
+    await fireEvent.click(link);
+    expect(postMessage).toHaveBeenCalledWith(`open-external:${location.origin}/api/media/1`);
+    link.remove();
+  } finally {
+    vi.stubGlobal("chrome", undefined);
+  }
+});

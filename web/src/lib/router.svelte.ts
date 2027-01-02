@@ -7,6 +7,7 @@ export type Route =
   | { name: "issue"; projectSlug: string; number: number; commentId?: number }
   | { name: "project_settings"; projectId: number }
   | { name: "settings" }
+  | { name: "guide" }
   | { name: "not_found" };
 
 const TABS: readonly IssueTab[] = ["open", "closed"];
@@ -30,6 +31,7 @@ export function parseRoute(hash: string): Route {
     return commentId ? { name: "issue", projectSlug, number, commentId } : { name: "issue", projectSlug, number };
   }
   if (path === "/settings") return { name: "settings" };
+  if (path === "/guide") return { name: "guide" };
   const settings = /^\/projects\/(\d+)\/settings$/.exec(path);
   return settings ? { name: "project_settings", projectId: Number(settings[1]) } : { name: "not_found" };
 }
@@ -75,6 +77,8 @@ export const newIssueHref = (projectId?: number) =>
 export const projectSettingsHref = (id: number) => `#/projects/${id}/settings`;
 
 export const globalSettingsHref = () => "#/settings";
+
+export const guideHref = () => "#/guide";
 
 let current = $state.raw<Route>(parseRoute(location.hash));
 window.addEventListener("hashchange", () => (current = parseRoute(location.hash)));

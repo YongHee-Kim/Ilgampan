@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { globalSettingsHref, issuesHref, type Route } from "../lib/router.svelte";
+  import { globalSettingsHref, guideHref, issuesHref, type Route } from "../lib/router.svelte";
   import type { Project } from "../lib/types";
   import { linkButtonClass } from "./IssueListShared";
   import KeyboardHelp from "./KeyboardHelp.svelte";
@@ -92,6 +92,7 @@
       <a class={linkClass(route.name === "settings")} href={globalSettingsHref()} aria-current={current(route.name === "settings")}>
         Board settings
       </a>
+      <a class={linkClass(route.name === "guide")} href={guideHref()} aria-current={current(route.name === "guide")}>User guide</a>
       <button
         class="self-start rounded-sm px-2 py-1 text-xs text-muted hover:text-ink hover:underline"
         aria-haspopup="dialog"

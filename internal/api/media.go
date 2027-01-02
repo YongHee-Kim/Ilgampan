@@ -32,6 +32,10 @@ func (s *service) serveMedia(w http.ResponseWriter, r *http.Request) {
 
 	h := w.Header()
 	h.Set("Content-Type", a.MimeType)
+	if isWebPage(a) {
+		h.Set("Content-Type", "text/html")
+		h.Set("Content-Security-Policy", webPagePolicy)
+	}
 	h.Set("Content-Disposition", disposition(a))
 	// A stored file never changes, but its address can mean another file one
 	// day: a new or different data folder counts from 1 again. So the browser
@@ -44,12 +48,28 @@ func (s *service) serveMedia(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
-// disposition shows only known media in the page. Everything else is a
-// download, because a file such as HTML or SVG can contain scripts.
+// webPagePolicy is for HTML files on an issue, which may contain any script. The
+// sandbox gives each one an origin of its own, so that it can't read the board
+// or write to it as the user: the guard refuses its requests, and the browser
+// keeps the board's storage from it. Never add allow-same-origin.
+//
+// Otherwise it may do what a file opened from a folder can. Links and windows
+// that it opens are ordinary pages.
+const webPagePolicy = "sandbox allow-scripts allow-forms allow-modals allow-downloads " +
+	"allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'none'"
+
+// isWebPage reports whether the browser may open the file as a page.
+func isWebPage(a board.Attachment) bool { return a.Ext == ".html" || a.Ext == ".htm" }
+
+// disposition shows known media, and HTML in its sandbox. Everything else is a
+// download, because a file such as SVG can contain scripts too.
 func disposition(a board.Attachment) string {
 	kind := "attachment"
 	switch a.MediaType {
 	case board.MediaImage, board.MediaVideo, board.MediaAudio:
+		kind = "inline"
+	}
+	if isWebPage(a) {
 		kind = "inline"
 	}
 	// This form allows any name. QueryEscape leaves only letters, digits and

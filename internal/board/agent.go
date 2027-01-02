@@ -223,8 +223,9 @@ type AgentReply struct {
 // AgentReply adds a note by an agent, which takes the issue out of the inbox.
 //
 // The status may be open or in_progress, or closed if the user's verdict on the
-// latest review was amber. While a review is waiting for the user, any status is
-// a conflict. A closed issue stays closed whatever status is given, so check
+// latest review was amber. An issue assigned to the user stays so. While a review is waiting for the user, any status is
+// a conflict. So is in_progress while another agent has claimed the issue, see
+// [claimedBy]. A closed issue stays closed whatever status is given, so check
 // Issue.Status in the result. If the project doesn't exist, the error lists the
 // valid slugs.
 func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64, n AgentReply) (Posted, error) {
@@ -263,6 +264,24 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 		}
 		if n.Status != "" && before.Status == db.StatusReview {
 			return problem(KindConflict, nil, "This issue is waiting for the user's review, so a reply can't change its status. Reply without a status, or post a new review instead.")
+		}
+		if n.Assignee != nil && *n.Assignee != before.Assignee && before.Assignee == db.AssigneeHuman {
+			return invalid("This issue is assigned to the user, so only the user can change the assignee.")
+		}
+		claims := false
+		if n.Status == db.StatusInProgress && before.Status != db.StatusClosed {
+			events, err := w.ListIssueEvents(ctx, before.ID)
+			if err != nil {
+				return err
+			}
+			holder, claimed := claimedBy(events)
+			if claimed && !strings.EqualFold(holder, n.AgentName) {
+				if holder == "" {
+					holder = "An agent that gave no name"
+				}
+				return problem(KindConflict, nil, "%s has already claimed this issue. Pick another one, or reply without a status. To hand it over, set it to open first.", holder)
+			}
+			claims = !claimed
 		}
 		if n.Labels != nil {
 			if err := knowsLabels(ctx, w.Reader, before.ProjectID, *n.Labels); err != nil {
@@ -312,6 +331,11 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 			return err
 		}
 		by := db.Actor{Author: db.AuthorAgent, AgentName: n.AgentName}
+		if claims && before.Status == db.StatusInProgress {
+			if err := w.AddClaim(ctx, by, before.ID); err != nil {
+				return err
+			}
+		}
 		after, err := w.UpdateIssue(ctx, by, before.ID, u)
 		p.Issue = after.IssueSummary
 		changed = after.Status != before.Status || after.Assignee != before.Assignee || !slices.Equal(after.Labels, before.Labels)
@@ -325,6 +349,30 @@ func (b *Board) AgentReply(ctx context.Context, projectSlug string, number int64
 		b.issueChanged(p.Issue)
 	}
 	return p, nil
+}
+
+// claimedBy returns the name of the agent that is working on an issue, which may
+// be empty, and whether there is one. An agent claims an issue by setting it to
+// in_progress. The claim lasts while the issue is in progress or blocked. It
+// also ends when the user sets in_progress with a verdict.
+//
+// Names are only what agents say, so two sessions with the same name can't be
+// told apart.
+func claimedBy(events []db.IssueEvent) (name string, claimed bool) {
+	for _, e := range events {
+		if e.Kind != db.EventStatus {
+			continue
+		}
+		switch {
+		case e.New == string(db.StatusInProgress) && e.By.Author == db.AuthorAgent:
+			name, claimed = e.By.AgentName, true
+		case e.New == string(db.StatusBlocked), e.New == string(db.StatusInProgress) && e.Old == string(db.StatusBlocked):
+			// Blocked work still belongs to the agent that started it.
+		default:
+			name, claimed = "", false
+		}
+	}
+	return name, claimed
 }
 
 // AgentIssueEdit holds the fields for [Board.AgentUpdateIssue].

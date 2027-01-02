@@ -22,6 +22,7 @@ import type {
   Project,
   ProjectPatch,
   RefQuery,
+  UpdateStatus,
   UploadOptions,
   WebPlayer,
 } from "./types";
@@ -116,6 +117,12 @@ export const startBackupNow = (backup_dir?: string) =>
   request<BackupStatus>("POST", "/api/settings/backup/run", backup_dir ? { backup_dir } : {});
 
 export const getBackupStatus = () => request<BackupStatus>("GET", "/api/settings/backup/status");
+
+export const getUpdate = (signal?: AbortSignal) => request<UpdateStatus>("GET", "/api/update", undefined, signal);
+/** Asks GitHub for the latest release. */
+export const checkForUpdate = () => request<UpdateStatus>("POST", "/api/update/check");
+/** Downloads the release that the last check found, and restarts the board. */
+export const installUpdate = () => request<UpdateStatus>("POST", "/api/update/install");
 
 export const openLocalFile = (path: string) => request<void>("POST", "/api/open-local-file", { path });
 

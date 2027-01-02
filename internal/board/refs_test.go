@@ -132,7 +132,7 @@ func TestMentionedIn(t *testing.T) {
 	want(byAgent)
 
 	// Agents read a part of the comments, and this isn't for them.
-	if d := must[IssueDetail](t)(e.Issue(ctx, id, CommentRange{Latest: AgentCommentLimit})); d.MentionedIn != nil || d.Events != nil {
-		t.Errorf("mentioned in %+v, history %+v", d.MentionedIn, d.Events)
+	if d := must[IssueDetail](t)(e.Issue(ctx, id, CommentRange{Latest: AgentCommentLimit})); d.MentionedIn != nil {
+		t.Errorf("mentioned in %+v", d.MentionedIn)
 	}
 }

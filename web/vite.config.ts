@@ -6,7 +6,7 @@ import { mockServer } from "./mock/plugin.ts";
 
 export default defineConfig({
   plugins: [tailwindcss(), svelte(), svelteTesting(), mockServer()],
-  server: { host: "127.0.0.1" },
+  server: { host: "127.0.0.1", fs: { allow: [".."] } }, // The user guide is in docs.
   build: { outDir: "dist", emptyOutDir: true },
   test: {
     environment: "jsdom",

@@ -162,9 +162,13 @@ func runDesktop(opts options, dataDir string) error {
 		return d.PromptForSingleSelection()
 	}
 
-	handler := newHandler(ln, b, hub, dataDir, opts.data != "", pickFolder)
+	handler := newHandler(ln, b, hub, dataDir, opts.data != "", pickFolder, func() {
+		quitting.Store(true)
+		app.Quit()
+	})
 	boardURL := "http://" + ln.Addr().String()
 
+	log.Printf("Version:      %s", version)
 	log.Printf("Board:        %s", boardURL)
 	log.Printf("Data folder:  %s", dataDir)
 	log.Printf("Upload limit: %d MB per file", opts.maxUploadMB)

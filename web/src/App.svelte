@@ -11,6 +11,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import StandaloneNav from "./components/StandaloneNav.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import UserGuide from "./components/UserGuide.svelte";
   import { ApiError, getIssue, listIssues, listProjects, subscribeEvents, type Connection } from "./lib/api";
   import { invalidateRefs } from "./lib/refs.svelte";
   import { issueHref, issuesHref, router, type Route } from "./lib/router.svelte";
@@ -191,6 +192,7 @@
     } else if (route.name === "new_issue") page = "New issue";
     else if (route.name === "project_settings") page = project ? `Settings of ${project.name}` : "Project settings";
     else if (route.name === "settings") page = "Settings";
+    else if (route.name === "guide") page = "User guide";
     else if (route.name !== "not_found") page = listHeading;
     const waiting = projects.reduce((sum, p) => sum + p.counts.review, 0);
     return `${waiting ? `(${waiting}) ` : ""}${page ? `${page} · ` : ""}Review board`;
@@ -291,7 +293,9 @@
     } catch {
       return;
     }
-    if ((url.protocol === "http:" || url.protocol === "https:") && url.origin !== location.origin) {
+    // The window has no tabs, so a page that wants one opens in the browser too.
+    const leaves = url.origin !== location.origin || link.target === "_blank";
+    if ((url.protocol === "http:" || url.protocol === "https:") && leaves) {
       event.preventDefault();
       bridge.postMessage(`open-external:${url.href}`);
     }
@@ -404,6 +408,8 @@
         {/if}
       {:else if route.name === "settings"}
         <GlobalSettings />
+      {:else if route.name === "guide"}
+        <UserGuide />
       {:else if route.name === "project_settings"}
         {#if project}
           {#key project.id}

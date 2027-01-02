@@ -245,7 +245,11 @@ function sendMedia(store: MockStore, id: number, req: IncomingMessage, res: Serv
   res.setHeader("Content-Type", attachment.mime_type);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Accept-Ranges", "bytes");
-  if (attachment.media_type === "other") {
+  if (/^\.html?$/.test(attachment.ext)) {
+    // As the board does, so that a file can't act as the user.
+    res.setHeader("Content-Type", "text/html");
+    res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups");
+  } else if (attachment.media_type === "other") {
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`);
   }
 

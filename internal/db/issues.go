@@ -51,9 +51,13 @@ func summaryFields(s *IssueSummary) []any {
 	}
 }
 
-// ListIssues returns the issues that match f, latest update first. Issues
-// updated in the same second are ordered by id, newest first, so the order
-// never varies between calls.
+// ListIssues returns the issues that match f. With a query, the issue with that
+// number comes first, then matching titles, then matching bodies. Otherwise, and
+// within each of these, the latest update is first, then the highest id.
+//
+// The order doesn't depend on the offset, so pages fit together. But an update
+// between two calls can still move an issue to another page. ByNumber avoids
+// that.
 func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary, error) {
 	var where []string
 	var args []any
@@ -97,10 +101,8 @@ func (r *Reader) ListIssues(ctx context.Context, f IssueFilter) ([]IssueSummary,
 	if len(where) > 0 {
 		query += ` WHERE ` + strings.Join(where, ` AND `)
 	}
-	// When paging with offset > 0, sort by stable id DESC so concurrent updates
-	// don't shift items across pages.
-	if f.Offset > 0 {
-		orderParts = append(orderParts, `i.id DESC`)
+	if f.ByNumber {
+		orderParts, orderArgs = []string{`i.number`, `i.id`}, nil
 	} else {
 		orderParts = append(orderParts, `i.updated_at DESC`, `i.id DESC`)
 	}

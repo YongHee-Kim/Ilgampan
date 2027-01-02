@@ -83,7 +83,10 @@ export interface IssueEvent {
   agent_name: string;
   created_at: string;
   kind: EventKind;
-  /** The value before. For labels, the name is in `old` if it was removed, and in `new` if it was added. */
+  /**
+   * The value before. For labels, the name is in `old` if it was removed, and in `new` if it was added. For `body`,
+   * `new` is always empty. For `status`, both are `in_progress` if an agent claimed an issue that already was.
+   */
   old: string;
   new: string;
 }
@@ -316,6 +319,20 @@ export interface BackupStatus {
   copied_bytes: number;
   current_file: string;
   error?: string;
+}
+
+export interface UpdateStatus {
+  version: string;
+  /** False for a copy that was built on this PC. */
+  can_update: boolean;
+  /** Empty until a check finds a release. */
+  latest: string;
+  notes_url: string;
+  available: boolean;
+  state: "idle" | "downloading" | "restarting" | "error";
+  downloaded: number;
+  total: number;
+  error: string;
 }
 
 export interface MigrationStatus {

@@ -52,7 +52,8 @@ interface IssueDetail extends IssueSummary {
 
 interface IssueEvent {
   id: number; author: Author; agent_name: string; created_at: string;
-  kind: EventKind; old: string; new: string;         // For labels, name is in old or new
+  kind: EventKind; old: string; new: string;         // For labels, name is in old or new. For body, new is empty
+                                                     // For status, both are in_progress if an agent claimed the issue
 }
 
 interface IssueRef {
@@ -119,6 +120,9 @@ interface WebPlayer {
 | `GET` or `HEAD /api/media/{id}` | | File, with range support. Drafts too |
 | `GET /api/players` | | `WebPlayer[]`, by folder, read from the data folder each time |
 | `GET` or `HEAD /players/{folder}/{file}` | | A file of a web player |
+| `GET /api/update` | | `UpdateStatus`: this version, and the release that the last check found |
+| `POST /api/update/check` | | `UpdateStatus`. Asks GitHub for the latest release; 502 if that fails |
+| `POST /api/update/install` | | 202 and `UpdateStatus`, then the board restarts. 409 if there is nothing to install or it is a local build |
 | `GET /api/events` | | SSE stream |
 | `GET /api/health` | | `{"status": "ok", "max_file_bytes": 104857600}` |
 

@@ -347,6 +347,7 @@ describe("history", () => {
     expect(list.map((e) => [e.kind, e.old, e.new, e.agent_name || e.author])).toEqual([
       ["title", "Test", "New title", "human"],
       ["assignee", "agent", "human", "human"],
+      ["body", "", "", "human"],
       ["label_added", "", "bug", "human"],
       ["label_added", "", "question", "human"],
       ["status", "open", "in_progress", "human"],

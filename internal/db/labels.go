@@ -138,6 +138,16 @@ func (r *Reader) ListIssueEvents(ctx context.Context, issueID int64) ([]IssueEve
 	return events, wrap(err, "list events of issue %d", issueID)
 }
 
+// AddClaim records that an agent started work on an issue that already was in
+// progress, such as after the user asked for changes.
+func (w *Writer) AddClaim(ctx context.Context, by Actor, issueID int64) error {
+	_, err := w.q.ExecContext(ctx, `
+		INSERT INTO issue_events (issue_id, author, agent_name, kind, old, new, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		issueID, by.Author, by.AgentName, EventStatus, StatusInProgress, StatusInProgress, formatTime(w.now()))
+	return wrap(err, "add claim of issue %d", issueID)
+}
+
 // addChanges adds an event for each difference between two states of an issue.
 func (w *Writer) addChanges(ctx context.Context, by Actor, before, after Issue) error {
 	add := func(kind EventKind, old, new string) error {

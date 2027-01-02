@@ -70,6 +70,7 @@ func formatIssue(d board.IssueDetail, checklists map[int64][]db.ChecklistItem, s
 		w.WriteString("\nBody")
 		w.prose(d.Body, 0)
 	}
+	w.edits(d)
 
 	files := map[int64][]board.Attachment{} // By comment id, or 0 for the issue body
 	for _, a := range d.Attachments {
@@ -111,6 +112,55 @@ func formatIssue(d board.IssueDetail, checklists map[int64][]db.ChecklistItem, s
 type writer struct {
 	strings.Builder
 	whole bool // Don't cut long texts
+}
+
+// edits tells who changed the description, and what the changed lines were
+// before. Unless the whole issue was asked for, that is only the latest edit.
+func (w *writer) edits(d board.IssueDetail) {
+	var edits []db.IssueEvent
+	for _, e := range d.Events {
+		if e.Kind == db.EventBody {
+			edits = append(edits, e)
+		}
+	}
+	first := 0
+	if !w.whole && len(edits) > 1 {
+		first = len(edits) - 1
+		noun := "edits"
+		if first == 1 {
+			noun = "edit"
+		}
+		fmt.Fprintf(w, "\n--- %d earlier %s of the description omitted, use since_comment=0", first, noun)
+	}
+	for i, e := range edits[first:] {
+		after := d.Body
+		if next := first + i + 1; next < len(edits) {
+			after = edits[next].Old
+		}
+		fmt.Fprintf(w, "\nDescription edited by @%s", e.By.Author)
+		if name := agentLabel(e.By.AgentName); name != "" {
+			w.WriteString(":" + name)
+		}
+		if old := replaced(e.Old, after); strings.TrimSpace(old) != "" {
+			w.WriteString(", before")
+			w.prose(old, 0)
+		} else {
+			w.WriteString(", only added text")
+		}
+	}
+}
+
+// replaced returns the lines of before from the first to the last one that
+// differs from after.
+func replaced(before, after string) string {
+	old, now := strings.Split(plain(before), "\n"), strings.Split(plain(after), "\n")
+	for len(old) > 0 && len(now) > 0 && old[0] == now[0] {
+		old, now = old[1:], now[1:]
+	}
+	for len(old) > 0 && len(now) > 0 && old[len(old)-1] == now[len(now)-1] {
+		old, now = old[:len(old)-1], now[:len(now)-1]
+	}
+	return strings.Join(old, "\n")
 }
 
 func (w *writer) comment(c db.Comment, files []board.Attachment, checklists map[int64][]db.ChecklistItem) {
