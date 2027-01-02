@@ -12,13 +12,15 @@ import (
 )
 
 // holdFile opens a file so that others may only use it as share allows.
+// Opening with write access ensures FILE_FLAG_BACKUP_SEMANTICS (used by os.Open
+// on Windows) cannot bypass share=0 when running with SeBackupPrivilege.
 func holdFile(t *testing.T, path string, share uint32) (unlock func()) {
 	t.Helper()
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := syscall.CreateFile(p, syscall.GENERIC_READ, share, nil, syscall.OPEN_EXISTING, 0, 0)
+	h, err := syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, share, nil, syscall.OPEN_EXISTING, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
